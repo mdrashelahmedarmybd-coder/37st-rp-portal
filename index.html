@@ -1,6 +1,10 @@
 <!DOCTYPE html>
 <html lang="bn">
 <head>
+  <style>
+  html { font-size: 18px !important; }
+  #app img { cursor: zoom-in; }
+</style>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0f172a" />
@@ -1487,5 +1491,29 @@
       setInterval(() => pullFromCloud(false), CLOUD_SYNC_INTERVAL_MS);
     })();
   </script>
+<div id="imgZoomModal" class="fixed inset-0 z-50 hidden bg-black/95 flex flex-col items-center justify-center p-2">
+  <div class="w-full flex justify-between items-center px-3 py-2 text-white">
+    <span class="text-xs text-slate-300">দুই আঙুল দিয়ে জুম করুন</span>
+    <button id="closeImgZoom" type="button" class="bg-rose-600 hover:bg-rose-500 text-white px-4 py-1.5 rounded-lg text-sm font-bold">বন্ধ করুন ✕</button>
+  </div>
+  <div class="flex-1 w-full overflow-auto flex items-center justify-center">
+    <img id="zoomedImgTarget" src="" alt="Zoomed Notice" class="max-w-none w-full h-auto object-contain rounded-lg" />
+  </div>
+</div>
+<script>
+  (function () {
+    const modal = document.getElementById('imgZoomModal');
+    const target = document.getElementById('zoomedImgTarget');
+    const closeBtn = document.getElementById('closeImgZoom');
+    document.addEventListener('click', function (e) {
+      if (e.target && e.target.tagName === 'IMG' && e.target.id !== 'zoomedImgTarget') {
+        target.src = e.target.src;
+        modal.classList.remove('hidden');
+      }
+    });
+    closeBtn.addEventListener('click', function () { modal.classList.add('hidden'); target.src = ''; });
+    modal.addEventListener('click', function (e) { if (e.target === modal) { modal.classList.add('hidden'); target.src = ''; } });
+  })();
+</script>
 </body>
 </html>
