@@ -1514,6 +1514,143 @@
     closeBtn.addEventListener('click', function () { modal.classList.add('hidden'); target.src = ''; });
     modal.addEventListener('click', function (e) { if (e.target === modal) { modal.classList.add('hidden'); target.src = ''; } });
   })();
+  </script>
+<script>
+  (function () {
+    const STORAGE_KEY = 'rp_37_st_battalion_portal_v4';
+        const CLOUD_URL = atob('aHR0cHM6Ly9zdC1ycC1zZWMtMzczYWQtZGVmYXVsdC1ydGRiLmZpcmViYXNlaW8uY29tL3Jvb21zLzM3c3QtcnAtbWFpbi5qc29u');
+    function getPortalState() {
+      try {
+        return JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      } catch {
+        return null;
+      }
+    }
+
+    function saveAndSyncPortalState(s) {
+      if (!s) return;
+      s.updatedAt = Date.now();
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+      } catch {}
+
+      const { session, activeTab, adminSubTab, soldierSearch, editingSoldierId, homeDetailCard, ...shared } = s;
+      shared.roomId = '37st-rp-main';
+
+      fetch(CLOUD_URL, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(shared)
+      }).catch(() => {});
+    }
+
+    function cleanRejectedRequests() {
+      const s = getPortalState();
+      if (!s || !Array.isArray(s.requests)) return;
+      const beforeLen = s.requests.length;
+      s.requests = s.requests.filter(
+        (r) => r.status !== 'Rejected' && r.status !== 'বাতিল' && r.status !== 'Cancelled'
+      );
+      if (s.requests.length !== beforeLen) {
+        saveAndSyncPortalState(s);
+      }
+    }
+
+    function attachUniversalDeleteButtons() {
+      const s = getPortalState();
+      if (!s || !s.session) return;
+
+      const role = s.session.role;
+      const isCmd = role === 'অ্যাডমিন' || role === 'আরপি টু আইসি' || role === 'আরপি এনসিও';
+      const isAdmin = role === 'অ্যাডমিন';
+      const tab = s.activeTab;
+
+      const map = {
+        duties: { key: 'dutyList', allow: isCmd },
+        orders: { key: 'todaysOrders', allow: isCmd },
+        reports: { key: 'nightReports', allow: isCmd },
+        messages: { key: 'messages', allow: true },
+        requests: { key: 'requests', allow: isCmd },
+        rp_duties: { key: 'rpDuties', allow: isAdmin }
+      };
+
+      const target = map[tab];
+      if (!target || !target.allow || !Array.isArray(s[target.key])) return;
+
+      const app = document.getElementById('app');
+      if (!app) return;
+
+      const cards = app.querySelectorAll('.glass-card .rounded-xl, .glass-card > div > div');
+      let itemIndex = 0;
+
+      cards.forEach((card) => {
+        if (card.querySelector('form') || card.querySelector('input') || card.querySelector('select')) return;
+        const list = s[target.key];
+        const item = list[itemIndex];
+        if (!item) return;
+
+        const canDeleteThis =
+          tab === 'messages' ? isCmd || item.sender === s.session.name : target.allow;
+
+        if (tab === 'requests') {
+          card.querySelectorAll('button').forEach((b) => {
+            if (b.textContent && b.textContent.includes('বাতিল') && !b.dataset.rejectHooked) {
+              b.dataset.rejectHooked = '1';
+              b.addEventListener('click', function () {
+                setTimeout(() => {
+                  const latest = getPortalState();
+                  if (!latest || !Array.isArray(latest.requests)) return;
+                  latest.requests = latest.requests.filter((r) => r.id !== item.id);
+                  saveAndSyncPortalState(latest);
+                  card.remove();
+                }, 120);
+              });
+            }
+          });
+        }
+
+        if (canDeleteThis && !card.querySelector('[data-universal-del]')) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.setAttribute('data-universal-del', item.id);
+          btn.className =
+            'mt-2 inline-flex items-center gap-1 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 px-2.5 py-1 rounded-lg text-xs font-semibold transition no-print';
+          btn.textContent = '🗑 মুছুন';
+
+          btn.onclick = function (e) {
+            e.stopPropagation();
+            if (!confirm('আপনি কি নিশ্চিতভাবে এটি মুছে ফেলতে চান?')) return;
+            const latest = getPortalState();
+            if (!latest || !Array.isArray(latest[target.key])) return;
+            latest[target.key] = latest[target.key].filter((x) => x.id !== item.id);
+            saveAndSyncPortalState(latest);
+            card.remove();
+          };
+
+          card.appendChild(btn);
+        }
+
+        itemIndex++;
+      });
+    }
+
+    const appEl = document.getElementById('app');
+    if (appEl) {
+      const observer = new MutationObserver(() => {
+        setTimeout(() => {
+          cleanRejectedRequests();
+          attachUniversalDeleteButtons();
+        }, 60);
+      });
+      observer.observe(appEl, { childList: true, subtree: true });
+    }
+
+    setTimeout(() => {
+      cleanRejectedRequests();
+      attachUniversalDeleteButtons();
+    }, 500);
+  })();
 </script>
+
 </body>
 </html>
