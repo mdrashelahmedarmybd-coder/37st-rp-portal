@@ -87,9 +87,12 @@
   <div id="app" class="min-h-screen flex flex-col"></div>
 
   <div id="lightboxModal" class="fixed inset-0 z-50 bg-black/85 hidden items-center justify-center p-4 no-print" role="dialog" aria-modal="true">
-    <div class="relative max-w-4xl w-full">
-      <button type="button" id="closeLightboxBtn" class="absolute -top-11 right-0 text-white bg-slate-800 hover:bg-slate-700 px-3.5 py-1.5 rounded-xl text-sm">বন্ধ করুন ✕</button>
-      <img id="lightboxImg" src="" alt="Preview" class="max-h-[82vh] w-auto mx-auto rounded-xl border border-slate-700" />
+    <div class="relative max-w-4xl w-full flex flex-col items-center gap-3">
+      <div class="w-full flex items-center justify-end gap-2">
+        <button type="button" id="lightboxDownloadBtn" class="text-white bg-emerald-700 hover:bg-emerald-600 px-3.5 py-1.5 rounded-xl text-sm font-semibold">⬇ ডাউনলোড</button>
+        <button type="button" id="closeLightboxBtn" class="text-white bg-slate-800 hover:bg-slate-700 px-3.5 py-1.5 rounded-xl text-sm">বন্ধ করুন ✕</button>
+      </div>
+      <img id="lightboxImg" src="" alt="Preview" class="max-h-[78vh] w-auto mx-auto rounded-xl border border-slate-700" />
     </div>
   </div>
 
@@ -100,6 +103,16 @@
       'use strict';
 
       const FIREBASE_DB_BASE_URL = 'https://st-rp-sec-373ad-default-rtdb.firebaseio.com';
+      const FCM_SW_URL = '/firebase-messaging-sw.js';
+      const FCM_CONFIG = {
+        apiKey: 'YOUR_API_KEY',
+        authDomain: 'st-rp-sec-373ad.firebaseapp.com',
+        databaseURL: 'https://st-rp-sec-373ad-default-rtdb.firebaseio.com',
+        projectId: 'st-rp-sec-373ad',
+        messagingSenderId: 'YOUR_SENDER_ID',
+        appId: 'YOUR_APP_ID',
+        vapidKey: 'YOUR_WEB_PUSH_VAPID_PUBLIC_KEY'
+      };
       const CLOUD_SYNC_INTERVAL_MS = 4000;
       const STORAGE_KEY = 'rp_37_st_battalion_portal_v4';
       const SESSION_STORAGE_KEY = 'rp_37_st_battalion_session_v4';
@@ -107,7 +120,9 @@
       const ACTIVE_TAB_KEY = 'rp_37_st_battalion_active_tab_v1';
       const ADMIN_SUB_KEY = 'rp_37_st_battalion_admin_sub_v1';
       const NOTIF_PREF_KEY = 'rp_37_st_notif_enabled_v1';
-      const UNREAD_COUNT_KEY = 'rp_37_st_unread_msg_count_v1';
+      const SOUND_PREF_KEY = 'rp_37_st_notif_sound_enabled_v1';
+      const UNREAD_COUNTS_KEY = 'rp_37_st_unread_counts_v1';
+      const FCM_TOKEN_KEY = 'rp_37_st_fcm_token_v1';
       const CHANNEL_NAME = 'rp_37_st_battalion_sync_v4';
       const LOCKED_ROOM_ID = '37st-rp-main';
       const AUTO_LOGOUT_DELAY_MS = 8000;
@@ -215,7 +230,36 @@
         el.className = `toast-anim border rounded-xl px-4 py-2.5 text-sm shadow-xl ${colors[type] || colors.info}`;
         el.textContent = message;
         container.appendChild(el);
-        setTimeout(() => el.remove(), 3200);
+        setTimeout(() => el.remove(), 3600);
+      }
+
+      function guessImageExt(dataUrl) {
+        const match = String(dataUrl || '').match(/^data:image\/([a-zA-Z0-9+.-]+);/);
+        if (!match) return 'jpg';
+        const raw = match[1].toLowerCase();
+        if (raw === 'jpeg') return 'jpg';
+        if (raw === 'svg+xml') return 'svg';
+        return raw;
+      }
+
+      function downloadImageData(dataUrl, filename = 'rp-message-photo.jpg') {
+        if (!dataUrl) {
+          showToast('ডাউনলোড করার মতো ছবি নেই।', 'error');
+          return;
+        }
+        try {
+          const ext = guessImageExt(dataUrl);
+          const safeName = filename.replace(/\.[a-z0-9]+$/i, '') + '.' + ext;
+          const link = document.createElement('a');
+          link.href = dataUrl;
+          link.download = safeName;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          showToast('ছবি ডাউনলোড শুরু হয়েছে', 'success');
+        } catch {
+          showToast('ছবি ডাউনলোড করা যায়নি।', 'error');
+        }
       }
 
       function calcLeaveDays(fromStr, toStr) {
@@ -234,6 +278,10 @@
       }
 
       function readActiveTabStorage() {
+        try {
+          const urlTab = new URL(window.location.href).searchParams.get('tab');
+          if (urlTab && TAB_LABELS[urlTab]) return urlTab;
+        } catch {}
         try {
           const v = sessionStorage.getItem(ACTIVE_TAB_KEY) || localStorage.getItem(ACTIVE_TAB_KEY);
           return v && TAB_LABELS[v] ? v : 'home';
@@ -326,34 +374,228 @@
         }
       }
 
+      function loadUnreadCounts() {
+        try {
+          const raw = localStorage.getItem(UNREAD_COUNTS_KEY);
+          const parsed = raw ? JSON.parse(raw) : {};
+          return {
+            messages: Math.max(0, Number(parsed.messages) || 0),
+            duties: Math.max(0, Number(parsed.duties) || 0),
+            reports: Math.max(0, Number(parsed.reports) || 0),
+            orders: Math.max(0, Number(parsed.orders) || 0),
+            rp_duties: Math.max(0, Number(parsed.rp_duties) || 0),
+            requests: Math.max(0, Number(parsed.requests) || 0),
+            attendance: Math.max(0, Number(parsed.attendance) || 0)
+          };
+        } catch {
+          return { messages: 0, duties: 0, reports: 0, orders: 0, rp_duties: 0, requests: 0, attendance: 0 };
+        }
+      }
+
       let state = loadLocalState();
       let cloudOnline = false;
       let lastSyncTime = 'এখনও হয়নি';
       let isSyncing = false;
       let pendingDutyPhotoData = '';
       let pendingMessagePhotoData = '';
+      let lightboxFilename = 'rp-photo.jpg';
       let leaveModalSoldierId = null;
       let isFilePickerOpen = false;
       let isUnloadingPage = false;
       let autoLogoutTimer = null;
       let notifEnabled = localStorage.getItem(NOTIF_PREF_KEY) !== 'false';
-      let unreadMessageCount = Math.max(0, parseInt(localStorage.getItem(UNREAD_COUNT_KEY) || '0', 10) || 0);
-      const notifiedMessageIds = new Set((state.messages || []).map(m => m.id));
-      let hasInitializedMessages = false;
+      let soundEnabled = localStorage.getItem(SOUND_PREF_KEY) !== 'false';
+      let audioCtx = null;
+      let unreadCounts = loadUnreadCounts();
+      let latestNotifTab = 'messages';
+      let swRegistration = null;
+      let currentFcmToken = localStorage.getItem(FCM_TOKEN_KEY) || '';
+      const seenNotifKeys = new Set();
+      let hasInitializedFeeds = false;
       const channel = 'BroadcastChannel' in window ? new BroadcastChannel(CHANNEL_NAME) : null;
 
-      function setUnreadMessageCount(count) {
-        unreadMessageCount = Math.max(0, count);
+      function isFcmConfigReady() {
+        return (
+          FCM_CONFIG.apiKey && !FCM_CONFIG.apiKey.startsWith('YOUR_') &&
+          FCM_CONFIG.messagingSenderId && !FCM_CONFIG.messagingSenderId.startsWith('YOUR_') &&
+          FCM_CONFIG.appId && !FCM_CONFIG.appId.startsWith('YOUR_') &&
+          FCM_CONFIG.vapidKey && !FCM_CONFIG.vapidKey.startsWith('YOUR_')
+        );
+      }
+
+      function loadScriptOnce(src) {
+        return new Promise((resolve, reject) => {
+          const existing = document.querySelector(`script[src="${src}"]`);
+          if (existing) {
+            resolve();
+            return;
+          }
+          const s = document.createElement('script');
+          s.src = src;
+          s.async = true;
+          s.onload = () => resolve();
+          s.onerror = reject;
+          document.head.appendChild(s);
+        });
+      }
+
+      async function saveFcmTokenToDatabase(token, sessionObj = state.session) {
+        if (!token) return;
+        currentFcmToken = token;
+        try { localStorage.setItem(FCM_TOKEN_KEY, token); } catch {}
+        const userKey = encodeURIComponent((sessionObj && sessionObj.id) || 'anonymous');
+        const payload = {
+          token,
+          userId: (sessionObj && sessionObj.id) || 'anonymous',
+          userName: (sessionObj && sessionObj.name) || 'অতিথি',
+          role: (sessionObj && sessionObj.role) || 'আরপি',
+          updatedAt: Date.now(),
+          platform: navigator.userAgent.slice(0, 120)
+        };
         try {
-          localStorage.setItem(UNREAD_COUNT_KEY, String(unreadMessageCount));
+          await fetch(`${FIREBASE_DB_BASE_URL}/rooms/${encodeURIComponent(LOCKED_ROOM_ID)}/fcmTokens/${userKey}.json`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
         } catch {}
+      }
+
+      async function registerFcmToken(showFeedback = false) {
+        if (!('Notification' in window) || !('serviceWorker' in navigator)) {
+          if (showFeedback) showToast('এই ডিভাইসে Web Push/FCM সাপোর্ট করে না।', 'error');
+          return null;
+        }
+        if (Notification.permission !== 'granted') return null;
+        if (!isFcmConfigReady()) {
+          if (showFeedback) showToast('FCM_CONFIG-এ API Key, Sender ID, App ID ও VAPID Key বসান।', 'info');
+          return null;
+        }
+        try {
+          const reg = swRegistration || await navigator.serviceWorker.register(FCM_SW_URL);
+          swRegistration = reg;
+          await loadScriptOnce('https://www.gstatic.com/firebasejs/10.13.2/firebase-app-compat.js');
+          await loadScriptOnce('https://www.gstatic.com/firebasejs/10.13.2/firebase-messaging-compat.js');
+          const firebaseGlobal = window.firebase;
+          if (!firebaseGlobal) return null;
+          if (!firebaseGlobal.apps.length) {
+            firebaseGlobal.initializeApp({
+              apiKey: FCM_CONFIG.apiKey,
+              authDomain: FCM_CONFIG.authDomain,
+              databaseURL: FCM_CONFIG.databaseURL,
+              projectId: FCM_CONFIG.projectId,
+              messagingSenderId: FCM_CONFIG.messagingSenderId,
+              appId: FCM_CONFIG.appId
+            });
+          }
+          const messaging = firebaseGlobal.messaging();
+          const token = await messaging.getToken({
+            vapidKey: FCM_CONFIG.vapidKey,
+            serviceWorkerRegistration: reg
+          });
+          if (token) {
+            await saveFcmTokenToDatabase(token);
+            if (!messaging.__rpForegroundBound) {
+              messaging.__rpForegroundBound = true;
+              messaging.onMessage((payload) => {
+                const tab = payload?.data?.tab || 'messages';
+                const title = payload?.notification?.title || payload?.data?.title || 'FCM আপডেট';
+                const body = payload?.notification?.body || payload?.data?.body || 'নতুন নোটিফিকেশন এসেছে';
+                latestNotifTab = tab;
+                if (state.activeTab !== tab || document.hidden) {
+                  unreadCounts[tab] = (unreadCounts[tab] || 0) + 1;
+                  saveUnreadCounts();
+                }
+                playNotificationBeep();
+                showToast(`${title}: ${body}`, 'info');
+                showSystemPhoneNotification(title, body, `fcm-${Date.now()}`, tab);
+                render();
+              });
+            }
+            if (showFeedback) showToast('FCM ব্যাকগ্রাউন্ড পুশ টোকেন যুক্ত হয়েছে', 'success');
+            return token;
+          }
+        } catch (err) {
+          if (showFeedback) showToast('FCM টোকেন রেজিস্টার করা যায়নি', 'error');
+        }
+        return null;
+      }
+
+      function getSoundBadgeLabel() {
+        return soundEnabled ? '🔊 বিপ চালু' : '🔇 বিপ বন্ধ';
+      }
+
+      function playNotificationBeep() {
+        if (!soundEnabled) return;
+        try {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          if (!AudioContextClass) return;
+          if (!audioCtx) audioCtx = new AudioContextClass();
+          if (audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+          }
+          const now = audioCtx.currentTime;
+          const notes = [
+            { freq: 880, start: 0, duration: 0.09 },
+            { freq: 1046.5, start: 0.12, duration: 0.12 }
+          ];
+          notes.forEach(({ freq, start, duration }) => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + start);
+            gain.gain.setValueAtTime(0.0001, now + start);
+            gain.gain.exponentialRampToValueAtTime(0.06, now + start + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + start + duration);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(now + start);
+            osc.stop(now + start + duration + 0.02);
+          });
+        } catch {}
+      }
+
+      function toggleSoundPreference(previewBeep = true) {
+        soundEnabled = !soundEnabled;
+        try {
+          localStorage.setItem(SOUND_PREF_KEY, soundEnabled ? 'true' : 'false');
+        } catch {}
+        render();
+        if (soundEnabled && previewBeep) playNotificationBeep();
+        showToast(soundEnabled ? 'নোটিফিকেশন বিপ সাউন্ড চালু হয়েছে' : 'নোটিফিকেশন বিপ সাউন্ড বন্ধ হয়েছে', 'info');
+      }
+
+      function getTotalUnreadCount() {
+        return Object.values(unreadCounts).reduce((sum, n) => sum + (Number(n) || 0), 0);
+      }
+
+      function saveUnreadCounts() {
+        try {
+          localStorage.setItem(UNREAD_COUNTS_KEY, JSON.stringify(unreadCounts));
+        } catch {}
+      }
+
+      function clearTabUnread(tab) {
+        if (!tab || !Object.prototype.hasOwnProperty.call(unreadCounts, tab)) return;
+        unreadCounts[tab] = 0;
+        saveUnreadCounts();
       }
 
       function getNotifBadgeLabel() {
         if (!('Notification' in window)) return 'নোটিফিকেশন অনুপলব্ধ';
         if (Notification.permission === 'denied') return 'নোটিফিকেশন ব্লকড';
-        if (Notification.permission === 'granted' && notifEnabled) return 'নোটিফিকেশন চালু';
-        return 'নোটিফিকেশন চালু করুন';
+        if (Notification.permission === 'granted' && notifEnabled) return currentFcmToken ? 'FCM পুশ চালু' : 'ফোন নোটিফিকেশন চালু';
+        return 'ফোন নোটিফিকেশন চালু করুন';
+      }
+
+      function registerServiceWorkerForNotifs() {
+        if (!('serviceWorker' in navigator)) return;
+        navigator.serviceWorker.register(FCM_SW_URL).then((reg) => {
+          swRegistration = reg;
+          if (Notification.permission === 'granted' && notifEnabled) {
+            registerFcmToken(false);
+          }
+        }).catch(() => {});
       }
 
       async function requestNotificationPermission(showFeedback = true) {
@@ -368,17 +610,21 @@
         if (Notification.permission === 'granted') {
           notifEnabled = true;
           localStorage.setItem(NOTIF_PREF_KEY, 'true');
+          await registerFcmToken(false);
           render();
-          if (showFeedback) showToast('মেসেজ নোটিফিকেশন চালু আছে।', 'success');
+          if (showFeedback) showToast('সকল আপডেটের ফোন নোটিফিকেশন চালু আছে।', 'success');
           return true;
         }
         try {
           const perm = await Notification.requestPermission();
           notifEnabled = perm === 'granted';
           localStorage.setItem(NOTIF_PREF_KEY, notifEnabled ? 'true' : 'false');
+          if (perm === 'granted') {
+            await registerFcmToken(false);
+          }
           render();
           if (perm === 'granted') {
-            if (showFeedback) showToast('ফোনের মেসেজ নোটিফিকেশন চালু হয়েছে।', 'success');
+            if (showFeedback) showToast('WhatsApp-এর মতো ফোন নোটিফিকেশন চালু হয়েছে।', 'success');
             return true;
           }
           if (showFeedback) showToast('নোটিফিকেশন অনুমতি দেওয়া হয়নি।', 'info');
@@ -414,59 +660,206 @@
         });
       }
 
-      function triggerMessageNotification(msg) {
-        if (!msg || !msg.id) return;
-        if (notifiedMessageIds.has(msg.id)) return;
-        notifiedMessageIds.add(msg.id);
-
-        if (!hasInitializedMessages) return;
-        if (!state.session) return;
-        if (msg.sender === state.session.name) return;
-
-        if (state.activeTab !== 'messages' || document.hidden) {
-          setUnreadMessageCount(unreadMessageCount + 1);
-        }
-
-        const previewText = msg.text || (msg.photoData ? 'একটি ছবি পাঠিয়েছেন' : 'নতুন মেসেজ');
-        showToast(`নতুন মেসেজ (${unreadMessageCount}): ${msg.sender} — ${previewText}`, 'info');
-
+      function showSystemPhoneNotification(title, body, tag, tab) {
         if (!('Notification' in window)) return;
         if (Notification.permission !== 'granted' || !notifEnabled) return;
-
-        try {
-          const n = new Notification(`${state.settings.portalTitle} • ${msg.sender}`, {
-            body: String(previewText).slice(0, 160),
-            tag: `rp-msg-${msg.id}`,
-            renotify: true
+        const options = {
+          body: String(body || '').slice(0, 180),
+          tag,
+          renotify: true,
+          data: { tab }
+        };
+        if (swRegistration && typeof swRegistration.showNotification === 'function') {
+          swRegistration.showNotification(title, options).catch(() => {
+            try {
+              const n = new Notification(title, options);
+              n.onclick = () => {
+                window.focus();
+                state.activeTab = tab;
+                writeActiveTabStorage(tab);
+                clearTabUnread(tab);
+                render();
+                n.close();
+              };
+            } catch {}
           });
+          return;
+        }
+        try {
+          const n = new Notification(title, options);
           n.onclick = () => {
             window.focus();
-            state.activeTab = 'messages';
-            writeActiveTabStorage('messages');
-            setUnreadMessageCount(0);
+            state.activeTab = tab;
+            writeActiveTabStorage(tab);
+            clearTabUnread(tab);
             render();
             n.close();
           };
         } catch {}
       }
 
-      function scanIncomingMessages(prevMessages, nextMessages) {
-        const list = Array.isArray(nextMessages) ? nextMessages : [];
-        if (!hasInitializedMessages) {
-          list.forEach(m => m && m.id && notifiedMessageIds.add(m.id));
-          hasInitializedMessages = true;
-          return;
+      function triggerPortalNotification({ key, tab, title, body, actorName }) {
+        if (!key || seenNotifKeys.has(key)) return;
+        seenNotifKeys.add(key);
+
+        if (!hasInitializedFeeds) return;
+        if (!state.session) return;
+        if (actorName && actorName === state.session.name) return;
+
+        latestNotifTab = tab || 'messages';
+        if (state.activeTab !== tab || document.hidden) {
+          unreadCounts[tab] = (unreadCounts[tab] || 0) + 1;
+          saveUnreadCounts();
         }
-        const prevIds = new Set((Array.isArray(prevMessages) ? prevMessages : []).map(m => m && m.id));
-        let added = false;
-        for (const m of list) {
-          if (!m || !m.id) continue;
-          if (!prevIds.has(m.id)) {
-            triggerMessageNotification(m);
-            added = true;
+
+        const total = getTotalUnreadCount();
+        playNotificationBeep();
+        showToast(`${title} (${total}): ${body}`, 'info');
+        showSystemPhoneNotification(`${state.settings.portalTitle} • ${title}`, body, `rp-${key}`, tab);
+      }
+
+      function buildAttendanceKeys(attObj) {
+        const keys = new Set();
+        const obj = attObj && typeof attObj === 'object' ? attObj : {};
+        for (const [dateKey, dayMap] of Object.entries(obj)) {
+          if (!dayMap || typeof dayMap !== 'object') continue;
+          for (const [sid, status] of Object.entries(dayMap)) {
+            keys.add(`${dateKey}:${sid}:${status}`);
           }
         }
-        if (added) render();
+        return keys;
+      }
+
+      function scanIncomingFeedUpdates(prevState, nextState) {
+        const prevMsgs = Array.isArray(prevState?.messages) ? prevState.messages : [];
+        const nextMsgs = Array.isArray(nextState?.messages) ? nextState.messages : [];
+        const prevDuties = Array.isArray(prevState?.dutyList) ? prevState.dutyList : [];
+        const nextDuties = Array.isArray(nextState?.dutyList) ? nextState.dutyList : [];
+        const prevReports = Array.isArray(prevState?.nightReports) ? prevState.nightReports : [];
+        const nextReports = Array.isArray(nextState?.nightReports) ? nextState.nightReports : [];
+        const prevOrders = Array.isArray(prevState?.todaysOrders) ? prevState.todaysOrders : [];
+        const nextOrders = Array.isArray(nextState?.todaysOrders) ? nextState.todaysOrders : [];
+        const prevRpDuties = Array.isArray(prevState?.rpDuties) ? prevState.rpDuties : [];
+        const nextRpDuties = Array.isArray(nextState?.rpDuties) ? nextState.rpDuties : [];
+        const prevReqs = Array.isArray(prevState?.requests) ? prevState.requests : [];
+        const nextReqs = Array.isArray(nextState?.requests) ? nextState.requests : [];
+        const prevAttKeys = buildAttendanceKeys(prevState?.attendance);
+        const nextAttKeys = buildAttendanceKeys(nextState?.attendance);
+
+        if (!hasInitializedFeeds) {
+          nextMsgs.forEach(m => m?.id && seenNotifKeys.add('msg-' + m.id));
+          nextDuties.forEach(d => d?.id && seenNotifKeys.add('duty-' + d.id));
+          nextReports.forEach(r => r?.id && seenNotifKeys.add('rep-' + r.id));
+          nextOrders.forEach(o => o?.id && seenNotifKeys.add('ord-' + o.id));
+          nextRpDuties.forEach(p => p?.id && seenNotifKeys.add('rpd-' + p.id));
+          nextReqs.forEach(req => req?.id && seenNotifKeys.add('req-' + req.id));
+          nextAttKeys.forEach(k => seenNotifKeys.add('att-' + k));
+          hasInitializedFeeds = true;
+          return;
+        }
+
+        let changed = false;
+        const prevMsgIds = new Set(prevMsgs.map(m => m?.id));
+        for (const m of nextMsgs) {
+          if (m?.id && !prevMsgIds.has(m.id)) {
+            triggerPortalNotification({
+              key: 'msg-' + m.id,
+              tab: 'messages',
+              title: `মেসেজ • ${m.sender || 'সদস্য'}`,
+              body: m.text || (m.photoData ? 'একটি ছবি পাঠিয়েছেন' : 'নতুন মেসেজ'),
+              actorName: m.sender
+            });
+            changed = true;
+          }
+        }
+
+        const prevDutyIds = new Set(prevDuties.map(d => d?.id));
+        for (const d of nextDuties) {
+          if (d?.id && !prevDutyIds.has(d.id)) {
+            triggerPortalNotification({
+              key: 'duty-' + d.id,
+              tab: 'duties',
+              title: 'নতুন ডিউটি লিস্ট',
+              body: `${d.soldierName || ''} — ${d.location || ''} (${d.shift || ''})`,
+              actorName: ''
+            });
+            changed = true;
+          }
+        }
+
+        const prevRepIds = new Set(prevReports.map(r => r?.id));
+        for (const r of nextReports) {
+          if (r?.id && !prevRepIds.has(r.id)) {
+            triggerPortalNotification({
+              key: 'rep-' + r.id,
+              tab: 'reports',
+              title: `রাত্রিকালীন প্রতিবেদন • ${r.reportedBy || 'আরপি'}`,
+              body: `${r.shift || ''}: ${r.summary || ''}`,
+              actorName: r.reportedBy
+            });
+            changed = true;
+          }
+        }
+
+        const prevOrdIds = new Set(prevOrders.map(o => o?.id));
+        for (const o of nextOrders) {
+          if (o?.id && !prevOrdIds.has(o.id)) {
+            triggerPortalNotification({
+              key: 'ord-' + o.id,
+              tab: 'orders',
+              title: `আজকের আদেশ • ${o.issuedBy || 'কমান্ড'}`,
+              body: `${o.title || ''}: ${o.detail || ''}`,
+              actorName: o.issuedBy
+            });
+            changed = true;
+          }
+        }
+
+        const prevRpdIds = new Set(prevRpDuties.map(p => p?.id));
+        for (const p of nextRpDuties) {
+          if (p?.id && !prevRpdIds.has(p.id)) {
+            triggerPortalNotification({
+              key: 'rpd-' + p.id,
+              tab: 'rp_duties',
+              title: 'নতুন আরপি দায়িত্ব কর্তব্য',
+              body: p.title || p.description || 'নতুন প্রোটোকল যুক্ত হয়েছে',
+              actorName: p.updatedBy
+            });
+            changed = true;
+          }
+        }
+
+        const prevReqIds = new Set(prevReqs.map(req => req?.id));
+        for (const req of nextReqs) {
+          if (req?.id && !prevReqIds.has(req.id)) {
+            triggerPortalNotification({
+              key: 'req-' + req.id,
+              tab: 'requests',
+              title: `নতুন রিকোয়েস্ট • ${req.soldierName || ''}`,
+              body: `${req.type || ''}: ${req.reason || ''}`,
+              actorName: req.soldierName
+            });
+            changed = true;
+          }
+        }
+
+        for (const k of nextAttKeys) {
+          if (!prevAttKeys.has(k)) {
+            const [dateKey, sid, status] = k.split(':');
+            const sol = (nextState?.soldiers || []).find(s => s.id === sid);
+            const solLabel = sol ? `${sol.rank} ${sol.name}` : sid;
+            triggerPortalNotification({
+              key: 'att-' + k,
+              tab: 'attendance',
+              title: `হাজিরা আপডেট (${dateKey})`,
+              body: `${solLabel} — ${status}`,
+              actorName: ''
+            });
+            changed = true;
+          }
+        }
+
+        if (changed) render();
       }
 
       function clearAutoLogoutTimer() {
@@ -586,7 +979,7 @@
           cloudOnline = true;
           lastSyncTime = new Date().toLocaleTimeString('bn-BD');
           if (remote) {
-            const prevMessages = state.messages;
+            const prevSnapshot = Object.assign({}, state);
             if ((remote.updatedAt || 0) > (state.updatedAt || 0)) {
               const localSession = state.session || readSessionStorage();
               const localTab = state.activeTab || readActiveTabStorage();
@@ -602,22 +995,22 @@
                 editingSoldierId: null
               });
               saveLocalState(false);
-              scanIncomingMessages(prevMessages, state.messages);
+              scanIncomingFeedUpdates(prevSnapshot, state);
               if (manual) showToast('ক্লাউড থেকে নতুন ডেটা আপডেট হয়েছে', 'success');
               render();
             } else {
-              scanIncomingMessages(prevMessages, remote.messages || prevMessages);
+              scanIncomingFeedUpdates(prevSnapshot, Object.assign({}, state, remote));
               if (manual) {
                 showToast('ইতোমধ্যে সর্বশেষ ডেটা রয়েছে', 'info');
                 render();
               }
             }
           } else {
-            hasInitializedMessages = true;
+            hasInitializedFeeds = true;
           }
         } catch {
           cloudOnline = false;
-          hasInitializedMessages = true;
+          hasInitializedFeeds = true;
           if (manual) showToast('ক্লাউড থেকে ডেটা আনা যায়নি', 'error');
           render();
         } finally {
@@ -887,7 +1280,7 @@
                       ${renderAdminDeleteBtn('data-del-rp-duty', item.id, 'অ্যাডমিন ডিলিট')}
                     </div>
                     <p class="text-sm text-slate-300 whitespace-pre-line">${escapeHtml(item.description)}</p>
-                    ${item.photoData ? `<img src="${item.photoData}" alt="${escapeHtml(item.title)}" class="zoomable-img w-full max-h-60 object-cover rounded-xl border border-slate-700" />` : ''}
+                    ${item.photoData ? `<img src="${item.photoData}" alt="${escapeHtml(item.title)}" data-download-name="${escapeHtml(item.id || 'rp-duty')}" class="zoomable-img w-full max-h-60 object-cover rounded-xl border border-slate-700" />` : ''}
                     <div class="text-[11px] text-slate-500">${escapeHtml(item.updatedBy)} • ${escapeHtml(item.updatedAt)}</div>
                   </div>
                 `).join('')}
@@ -987,10 +1380,13 @@
           return `
             <div class="glass-card p-4 space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                <div class="text-xs text-slate-400">নতুন মেসেজ এলে ডান পাশে কাউন্ট ও ফোনের নোটিফিকেশন আসবে</div>
-                <button type="button" id="enableNotifBtn" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white no-print">${getNotifBadgeLabel()}</button>
+                <div class="text-xs text-slate-400">মেসেজ, ছবি, ডিউটি লিস্ট, প্রতিবেদন ও সব আপডেটের ফোন নোটিফিকেশন ও বিপ চালু আছে</div>
+                <div class="flex flex-wrap items-center gap-2 no-print">
+                  <button type="button" id="enableSoundBtn" class="px-3 py-1.5 rounded-xl text-xs font-semibold ${soundEnabled ? 'bg-sky-700 hover:bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-300'}">${getSoundBadgeLabel()}</button>
+                  <button type="button" id="enableNotifBtn" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white">${getNotifBadgeLabel()}</button>
+                </div>
               </div>
-              <div class="space-y-2.5 max-h-[55vh] overflow-y-auto scroll-thin pr-1">${state.messages.map(m => `<div class="p-3 rounded-xl bg-slate-900/75 border border-slate-800 flex items-start justify-between gap-3"><div class="min-w-0 flex-1 space-y-1.5"><div class="flex justify-between gap-2 text-xs"><span class="font-bold text-sky-300">${escapeHtml(m.sender)} <span class="text-slate-400 font-normal">(${escapeHtml(m.role)})</span></span><span class="text-slate-500">${escapeHtml(m.createdAt)}</span></div>${m.text ? `<p class="text-sm text-slate-100 break-words">${escapeHtml(m.text)}</p>` : ''}${m.photoData ? `<img src="${m.photoData}" alt="Message photo" class="zoomable-img max-h-60 w-auto rounded-xl border border-slate-700" />` : ''}</div>${renderAdminDeleteBtn('data-del-message', m.id, 'ডিলিট')}</div>`).join('')}</div>
+              <div class="space-y-2.5 max-h-[55vh] overflow-y-auto scroll-thin pr-1">${state.messages.map(m => `<div class="p-3 rounded-xl bg-slate-900/75 border border-slate-800 flex items-start justify-between gap-3"><div class="min-w-0 flex-1 space-y-1.5"><div class="flex justify-between gap-2 text-xs"><span class="font-bold text-sky-300">${escapeHtml(m.sender)} <span class="text-slate-400 font-normal">(${escapeHtml(m.role)})</span></span><span class="text-slate-500">${escapeHtml(m.createdAt)}</span></div>${m.text ? `<p class="text-sm text-slate-100 break-words">${escapeHtml(m.text)}</p>` : ''}${m.photoData ? `<div class="space-y-1.5"><img src="${m.photoData}" alt="Message photo" data-download-name="${escapeHtml(m.id || 'rp-message')}" class="zoomable-img max-h-60 w-auto rounded-xl border border-slate-700" /><div class="no-print"><button type="button" data-download-msg-photo="${escapeHtml(m.id)}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-950/80 hover:bg-emerald-700 text-emerald-200 hover:text-white border border-emerald-500/40 transition">⬇ ছবি ডাউনলোড</button></div></div>` : ''}</div>${renderAdminDeleteBtn('data-del-message', m.id, 'ডিলিট')}</div>`).join('')}</div>
               <form id="sendMessageForm" class="space-y-2.5 no-print">
                 ${pendingMessagePhotoData ? `<div class="relative inline-block"><img src="${pendingMessagePhotoData}" alt="Preview" class="h-24 w-auto rounded-xl border border-sky-500/50" /><button type="button" id="clearMessagePhotoBtn" class="absolute -top-2 -right-2 bg-rose-600 text-white w-6 h-6 rounded-full text-xs font-bold">✕</button></div>` : ''}
                 <div class="flex flex-wrap gap-2">
@@ -1141,7 +1537,7 @@
               ` : ''}
               ${sub === 'locations' ? `<div class="glass-card p-4 space-y-3"><form id="addLocationForm" class="flex gap-2"><input name="location" required placeholder="নতুন ডিউটি পোস্টের নাম" class="flex-1 surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">যুক্ত করুন</button></form><div class="flex flex-wrap gap-2">${(state.settings.customDutyLocations || []).map(loc => `<span class="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs flex items-center gap-2">${escapeHtml(loc)}<button type="button" data-del-location="${escapeHtml(loc)}" class="text-rose-400">✕</button></span>`).join('')}</div></div>` : ''}
               ${sub === 'settings' ? `<form id="portalSettingsForm" class="glass-card p-4 space-y-3"><input name="portalTitle" value="${escapeHtml(state.settings.portalTitle)}" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><input name="unitSubtitle" value="${escapeHtml(state.settings.unitSubtitle)}" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">সেটিংস সেভ করুন</button></form>` : ''}
-              ${sub === 'sync' ? `<div class="glass-card p-4 space-y-4"><div class="flex flex-wrap gap-2"><button type="button" id="manualPushBtn" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">ক্লাউডে পুশ করুন</button><button type="button" id="manualPullBtn" class="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-xl text-xs font-semibold">ক্লাউড থেকে পুল করুন</button><button type="button" id="exportJsonBtn" class="bg-emerald-700 hover:bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-semibold">JSON এক্সপোর্ট</button><label class="bg-amber-700 hover:bg-amber-600 text-white px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">JSON ইমপোর্ট <input id="importJsonInput" type="file" accept="application/json" class="hidden" /></label></div><div class="text-xs text-slate-400">সর্বশেষ সিঙ্ক: ${escapeHtml(lastSyncTime)} • রুম: ${LOCKED_ROOM_ID}</div><div class="space-y-1 max-h-48 overflow-y-auto scroll-thin text-xs">${(state.syncLogs || []).map(l => `<div class="text-slate-300">[${escapeHtml(l.time)}] ${escapeHtml(l.msg)}</div>`).join('')}</div></div>` : ''}
+              ${sub === 'sync' ? `<div class="glass-card p-4 space-y-4"><div class="flex flex-wrap gap-2"><button type="button" id="manualPushBtn" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">ক্লাউডে পুশ করুন</button><button type="button" id="manualPullBtn" class="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-xl text-xs font-semibold">ক্লাউড থেকে পুল করুন</button><button type="button" id="exportJsonBtn" class="bg-emerald-700 hover:bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-semibold">JSON এক্সপোর্ট</button><label class="bg-amber-700 hover:bg-amber-600 text-white px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">JSON ইমপোর্ট <input id="importJsonInput" type="file" accept="application/json" class="hidden" /></label></div><div class="text-xs text-slate-400">সর্বশেষ সিঙ্ক: ${escapeHtml(lastSyncTime)} • রুম: ${LOCKED_ROOM_ID} • FCM: ${currentFcmToken ? 'রেজিস্টার্ড' : 'অপেক্ষমাণ'}</div><div class="space-y-1 max-h-48 overflow-y-auto scroll-thin text-xs">${(state.syncLogs || []).map(l => `<div class="text-slate-300">[${escapeHtml(l.time)}] ${escapeHtml(l.msg)}</div>`).join('')}</div></div>` : ''}
             </div>
           `;
         }
@@ -1156,6 +1552,7 @@
         if (!app) return;
 
         const allowedTabs = Object.keys(TAB_LABELS).filter(canAccessTab);
+        const totalUnread = getTotalUnreadCount();
 
         app.innerHTML = `
           <header class="glass-card rounded-none sticky top-0 z-30 border-x-0 border-t-0 border-b border-slate-800 no-print">
@@ -1166,12 +1563,16 @@
               </div>
               <div class="flex flex-wrap items-center gap-2 text-xs">
                 <span class="px-2.5 py-1 rounded-full border ${cloudOnline ? 'border-emerald-500/40 text-emerald-300 bg-emerald-950/50' : 'border-amber-500/40 text-amber-300 bg-amber-950/50'}">${cloudOnline ? 'ক্লাউড অনলাইন' : 'লোকাল মোড'}</span>
-                ${state.session ? `<button type="button" id="topNotifBarBtn" class="px-3 py-1.5 rounded-xl border font-semibold transition ${unreadMessageCount > 0 ? 'border-rose-400/70 bg-rose-600 text-white shadow-lg animate-pulse' : 'border-sky-500/40 bg-slate-900/90 hover:bg-slate-800 text-sky-200'}">🔔 নোটিফিকেশন (${unreadMessageCount})</button>` : ''}
+                ${state.session ? `<button type="button" id="topNotifBarBtn" class="px-3 py-1.5 rounded-xl border font-semibold transition ${totalUnread > 0 ? 'border-rose-400/70 bg-rose-600 text-white shadow-lg animate-pulse' : 'border-sky-500/40 bg-slate-900/90 hover:bg-slate-800 text-sky-200'}">🔔 নোটিফিকেশন (${totalUnread})</button>` : ''}
+                <button type="button" id="soundToggleBtn" class="px-3 py-1.5 rounded-xl border ${soundEnabled ? 'border-sky-500/50 bg-sky-950/60 text-sky-200' : 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300'}">${getSoundBadgeLabel()}</button>
                 <button type="button" id="notifToggleBtn" class="px-3 py-1.5 rounded-xl border ${('Notification' in window && Notification.permission === 'granted' && notifEnabled) ? 'border-emerald-500/50 bg-emerald-950/60 text-emerald-200' : 'border-sky-500/40 bg-slate-800 hover:bg-slate-700 text-sky-200'}">${getNotifBadgeLabel()}</button>
                 <button type="button" id="themeToggleBtn" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white">${state.theme === 'olive' ? 'Slate থিম' : 'Olive থিম'}</button>
               </div>
             </div>
-            ${state.session ? `<nav class="max-w-7xl mx-auto px-4 pb-2.5 flex gap-1.5 overflow-x-auto scroll-thin">${allowedTabs.map(t => `<button type="button" data-tab="${t}" class="px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${state.activeTab === t ? 'accent-btn' : 'bg-slate-900/70 text-slate-300 hover:text-white'}">${TAB_LABELS[t]}${t === 'messages' && unreadMessageCount > 0 ? ` (${unreadMessageCount})` : ''}</button>`).join('')}</nav>` : ''}
+            ${state.session ? `<nav class="max-w-7xl mx-auto px-4 pb-2.5 flex gap-1.5 overflow-x-auto scroll-thin">${allowedTabs.map(t => {
+              const badge = unreadCounts[t] || 0;
+              return `<button type="button" data-tab="${t}" class="px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${state.activeTab === t ? 'accent-btn' : 'bg-slate-900/70 text-slate-300 hover:text-white'}">${TAB_LABELS[t]}${badge > 0 ? ` (${badge})` : ''}</button>`;
+            }).join('')}</nav>` : ''}
           </header>
           <main class="max-w-7xl w-full mx-auto px-4 py-5 flex-1">${renderTabContent()}</main>
           ${leaveModalSoldierId ? (() => {
@@ -1213,10 +1614,11 @@
           setTimeout(() => { isFilePickerOpen = false; }, 15000);
         }
         if (target.closest('#topNotifBarBtn')) {
-          state.activeTab = 'messages';
+          const targetTab = canAccessTab(latestNotifTab) ? latestNotifTab : 'messages';
+          state.activeTab = targetTab;
           state.editingSoldierId = null;
-          writeActiveTabStorage('messages');
-          setUnreadMessageCount(0);
+          writeActiveTabStorage(targetTab);
+          clearTabUnread(targetTab);
           render();
           return;
         }
@@ -1225,12 +1627,33 @@
           render();
           return;
         }
+        const dlMsgBtn = target.closest('[data-download-msg-photo]');
+        if (dlMsgBtn) {
+          const msgId = dlMsgBtn.getAttribute('data-download-msg-photo');
+          const msg = (state.messages || []).find(m => m.id === msgId);
+          if (msg && msg.photoData) {
+            downloadImageData(msg.photoData, `rp-message-${msg.id}.jpg`);
+          }
+          return;
+        }
+        if (target.closest('#lightboxDownloadBtn')) {
+          const img = document.getElementById('lightboxImg');
+          if (img && img.src) {
+            downloadImageData(img.src, lightboxFilename);
+          }
+          return;
+        }
+        if (target.closest('#soundToggleBtn') || target.closest('#enableSoundBtn')) {
+          toggleSoundPreference(true);
+          return;
+        }
         if (target.closest('#notifToggleBtn') || target.closest('#enableNotifBtn')) {
           if ('Notification' in window && Notification.permission === 'granted') {
             notifEnabled = !notifEnabled;
             localStorage.setItem(NOTIF_PREF_KEY, notifEnabled ? 'true' : 'false');
+            if (notifEnabled) registerFcmToken(false);
             render();
-            showToast(notifEnabled ? 'মেসেজ নোটিফিকেশন চালু হয়েছে' : 'মেসেজ নোটিফিকেশন বন্ধ হয়েছে', 'info');
+            showToast(notifEnabled ? 'ফোন নোটিফিকেশন চালু হয়েছে' : 'ফোন নোটিফিকেশন বন্ধ হয়েছে', 'info');
           } else {
             requestNotificationPermission(true);
           }
@@ -1242,7 +1665,7 @@
           state.activeTab = nextTab;
           state.editingSoldierId = null;
           writeActiveTabStorage(nextTab);
-          if (nextTab === 'messages') setUnreadMessageCount(0);
+          clearTabUnread(nextTab);
           render();
           return;
         }
@@ -1252,7 +1675,17 @@
         if (homeCard) { const key = homeCard.getAttribute('data-home-card'); state.homeDetailCard = state.homeDetailCard === key ? null : key; render(); return; }
         if (target.closest('[data-close-home-detail]')) { state.homeDetailCard = null; render(); return; }
         const zoomImg = target.closest('.zoomable-img');
-        if (zoomImg) { const modal = document.getElementById('lightboxModal'); const img = document.getElementById('lightboxImg'); if (modal && img) { img.src = zoomImg.src; modal.classList.remove('hidden'); modal.classList.add('flex'); } return; }
+        if (zoomImg) {
+          const modal = document.getElementById('lightboxModal');
+          const img = document.getElementById('lightboxImg');
+          if (modal && img) {
+            img.src = zoomImg.src;
+            lightboxFilename = (zoomImg.getAttribute('data-download-name') || 'rp-photo') + '.jpg';
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+          }
+          return;
+        }
         if (target.closest('#closeLightboxBtn') || target.id === 'lightboxModal') { const modal = document.getElementById('lightboxModal'); if (modal) { modal.classList.add('hidden'); modal.classList.remove('flex'); } return; }
         const printBtn = target.closest('.print-btn');
         if (printBtn) { triggerPrintReport(printBtn.getAttribute('data-print-title') || 'রিপোর্ট'); return; }
@@ -1279,7 +1712,15 @@
         const delAttDay = target.closest('[data-del-attendance-day]');
         if (delAttDay) { if (!requireAdminDelete('পুরো দিনের হাজিরা ডিলিট')) return; const dk = delAttDay.getAttribute('data-del-attendance-day'); mutateAndSync(() => { const copy = Object.assign({}, state.attendance); delete copy[dk]; state.attendance = copy; }, `${dk} তারিখের হাজিরা ডিলিট হয়েছে`); return; }
         const attBtn = target.closest('[data-att-soldier]');
-        if (attBtn) { const sid = attBtn.getAttribute('data-att-soldier'); const st = attBtn.getAttribute('data-att-status'); if (st === 'ছুটি') leaveModalSoldierId = sid; mutateAndSync(() => { const dk = state.attendanceDate; state.attendance[dk] = Object.assign({}, state.attendance[dk], { [sid]: st }); if (st === 'ছুটি') { const s = state.soldiers.find(x => x.id === sid); if (s) s.status = 'ছুটিতে'; } }, 'হাজিরা আপডেট হয়েছে'); return; }
+        if (attBtn) {
+          const sid = attBtn.getAttribute('data-att-soldier');
+          const st = attBtn.getAttribute('data-att-status');
+          const dk = state.attendanceDate;
+          seenNotifKeys.add(`att-${dk}:${sid}:${st}`);
+          if (st === 'ছুটি') leaveModalSoldierId = sid;
+          mutateAndSync(() => { state.attendance[dk] = Object.assign({}, state.attendance[dk], { [sid]: st }); if (st === 'ছুটি') { const s = state.soldiers.find(x => x.id === sid); if (s) s.status = 'ছুটিতে'; } }, 'হাজিরা আপডেট হয়েছে');
+          return;
+        }
         const openLeaveBtn = target.closest('[data-open-leave-modal]');
         if (openLeaveBtn) { leaveModalSoldierId = openLeaveBtn.getAttribute('data-open-leave-modal'); render(); return; }
         if (target.closest('#closeLeaveModalBtn') || target.closest('#cancelLeaveModalBtn') || target.id === 'leaveDetailsModal') { leaveModalSoldierId = null; render(); return; }
@@ -1358,12 +1799,20 @@
           saveLocalState(false);
           render();
           showToast('সফলভাবে লগইন হয়েছে', 'success');
-          if ('Notification' in window && Notification.permission === 'default' && notifEnabled) {
+          if ('Notification' in window && Notification.permission === 'granted' && notifEnabled) {
+            registerFcmToken(false);
+          } else if ('Notification' in window && Notification.permission === 'default' && notifEnabled) {
             requestNotificationPermission(false);
           }
           return;
         }
-        if (form.id === 'addRpDutyForm') { const fd = new FormData(form); mutateAndSync(() => { state.rpDuties.unshift({ id: 'RPD-' + Date.now(), title: String(fd.get('title') || ''), description: String(fd.get('description') || ''), photoData: pendingDutyPhotoData, updatedBy: state.session?.name || 'অ্যাডমিন', updatedAt: nowBn() }); pendingDutyPhotoData = ''; }, 'প্রোটোকল যুক্ত হয়েছে'); return; }
+        if (form.id === 'addRpDutyForm') {
+          const fd = new FormData(form);
+          const id = 'RPD-' + Date.now();
+          seenNotifKeys.add('rpd-' + id);
+          mutateAndSync(() => { state.rpDuties.unshift({ id, title: String(fd.get('title') || ''), description: String(fd.get('description') || ''), photoData: pendingDutyPhotoData, updatedBy: state.session?.name || 'অ্যাডমিন', updatedAt: nowBn() }); pendingDutyPhotoData = ''; }, 'প্রোটোকল যুক্ত হয়েছে');
+          return;
+        }
         if (form.id === 'adminAddSoldierForm') {
           const fd = new FormData(form);
           const armyNo = String(fd.get('armyNo') || '').trim();
@@ -1470,9 +1919,29 @@
         }
         const editSoldierId = form.getAttribute('data-edit-soldier-form');
         if (editSoldierId) { const fd = new FormData(form); mutateAndSync(() => { const s = state.soldiers.find(x => x.id === editSoldierId); if (s) { s.armyNo = String(fd.get('armyNo') || ''); s.rank = String(fd.get('rank') || ''); s.name = String(fd.get('name') || ''); s.batch = String(fd.get('batch') || '').trim(); s.role = String(fd.get('role') || 'আরপি'); s.phone = String(fd.get('phone') || ''); s.whatsapp = String(fd.get('whatsapp') || ''); s.status = String(fd.get('status') || 'অন ডিউটি'); s.pin = String(fd.get('pin') || s.pin); } state.editingSoldierId = null; }, 'প্রোফাইল আপডেট হয়েছে'); return; }
-        if (form.id === 'addDutyForm') { const fd = new FormData(form); const sid = String(fd.get('soldierId') || ''); const s = state.soldiers.find(x => x.id === sid); mutateAndSync(() => { state.dutyList.unshift({ id: 'D-' + Date.now(), soldierId: sid, soldierName: s ? `${s.rank} ${s.name}` : sid, location: String(fd.get('location') || ''), shift: String(fd.get('shift') || ''), status: 'Assigned' }); }, 'ডিউটি বরাদ্দ হয়েছে'); return; }
-        if (form.id === 'addOrderForm') { const fd = new FormData(form); mutateAndSync(() => { state.todaysOrders.unshift({ id: 'O-' + Date.now(), title: String(fd.get('title') || ''), detail: String(fd.get('detail') || ''), issuedBy: state.session?.name || 'অ্যাডমিন', createdAt: nowBn() }); }, 'আদেশ জারি হয়েছে'); return; }
-        if (form.id === 'addReportForm') { const fd = new FormData(form); mutateAndSync(() => { state.nightReports.unshift({ id: 'NR-' + Date.now(), shift: String(fd.get('shift') || ''), summary: String(fd.get('summary') || ''), reportedBy: state.session?.name || 'আরপি', createdAt: nowBn() }); }, 'প্রতিবেদন জমা হয়েছে'); return; }
+        if (form.id === 'addDutyForm') {
+          const fd = new FormData(form);
+          const sid = String(fd.get('soldierId') || '');
+          const s = state.soldiers.find(x => x.id === sid);
+          const id = 'D-' + Date.now();
+          seenNotifKeys.add('duty-' + id);
+          mutateAndSync(() => { state.dutyList.unshift({ id, soldierId: sid, soldierName: s ? `${s.rank} ${s.name}` : sid, location: String(fd.get('location') || ''), shift: String(fd.get('shift') || ''), status: 'Assigned' }); }, 'ডিউটি বরাদ্দ হয়েছে');
+          return;
+        }
+        if (form.id === 'addOrderForm') {
+          const fd = new FormData(form);
+          const id = 'O-' + Date.now();
+          seenNotifKeys.add('ord-' + id);
+          mutateAndSync(() => { state.todaysOrders.unshift({ id, title: String(fd.get('title') || ''), detail: String(fd.get('detail') || ''), issuedBy: state.session?.name || 'অ্যাডমিন', createdAt: nowBn() }); }, 'আদেশ জারি হয়েছে');
+          return;
+        }
+        if (form.id === 'addReportForm') {
+          const fd = new FormData(form);
+          const id = 'NR-' + Date.now();
+          seenNotifKeys.add('rep-' + id);
+          mutateAndSync(() => { state.nightReports.unshift({ id, shift: String(fd.get('shift') || ''), summary: String(fd.get('summary') || ''), reportedBy: state.session?.name || 'আরপি', createdAt: nowBn() }); }, 'প্রতিবেদন জমা হয়েছে');
+          return;
+        }
         if (form.id === 'sendMessageForm') {
           const fd = new FormData(form);
           const text = String(fd.get('text') || '').trim();
@@ -1482,7 +1951,7 @@
             return;
           }
           const msgId = 'M-' + Date.now();
-          notifiedMessageIds.add(msgId);
+          seenNotifKeys.add('msg-' + msgId);
           pendingMessagePhotoData = '';
           mutateAndSync(() => {
             state.messages.push({ id: msgId, sender: state.session?.name || 'অতিথি', role: state.session?.role || 'আরপি', text, photoData, createdAt: nowBn() });
@@ -1490,7 +1959,13 @@
           form.reset();
           return;
         }
-        if (form.id === 'addRequestForm') { const fd = new FormData(form); mutateAndSync(() => { state.requests.unshift({ id: 'REQ-' + Date.now(), soldierId: state.session?.id || 'GUEST', soldierName: state.session?.name || 'অতিথি', type: String(fd.get('type') || ''), reason: String(fd.get('reason') || ''), status: 'Pending', createdAt: nowBn() }); }, 'রিকোয়েস্ট পাঠানো হয়েছে'); return; }
+        if (form.id === 'addRequestForm') {
+          const fd = new FormData(form);
+          const id = 'REQ-' + Date.now();
+          seenNotifKeys.add('req-' + id);
+          mutateAndSync(() => { state.requests.unshift({ id, soldierId: state.session?.id || 'GUEST', soldierName: state.session?.name || 'অতিথি', type: String(fd.get('type') || ''), reason: String(fd.get('reason') || ''), status: 'Pending', createdAt: nowBn() }); }, 'রিকোয়েস্ট পাঠানো হয়েছে');
+          return;
+        }
         if (form.id === 'updatePasswordsForm') { const fd = new FormData(form); mutateAndSync(() => { ['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].forEach(r => { state.settings.passwords[r] = String(fd.get('pw_' + r) || state.settings.passwords[r]); }); }, 'পাসওয়ার্ড আপডেট হয়েছে'); return; }
         if (form.id === 'addLocationForm') { const fd = new FormData(form); const loc = String(fd.get('location') || '').trim(); if (!loc) return; mutateAndSync(() => { state.settings.customDutyLocations = Array.from(new Set([...(state.settings.customDutyLocations || []), loc])); }, 'লোকেশন যুক্ত হয়েছে'); return; }
         if (form.id === 'leaveDetailsForm') {
@@ -1500,11 +1975,34 @@
           const leaveTo = String(fd.get('leaveTo') || '');
           const leaveDays = calcLeaveDays(leaveFrom, leaveTo);
           if (leaveDays <= 0) { showToast('শেষ তারিখ অবশ্যই শুরুর তারিখের সমান বা পরের হতে হবে।', 'error'); return; }
-          mutateAndSync(() => { const s = state.soldiers.find(x => x.id === sid); if (s) { s.status = 'ছুটিতে'; s.leaveFrom = leaveFrom; s.leaveTo = leaveTo; s.leaveDays = leaveDays; } const dk = state.attendanceDate; state.attendance[dk] = Object.assign({}, state.attendance[dk], { [sid]: 'ছুটি' }); leaveModalSoldierId = null; }, `ছুটি সংরক্ষিত: ${leaveFrom} থেকে ${leaveTo} পর্যন্ত (${leaveDays} দিন)`);
+          const dk = state.attendanceDate;
+          seenNotifKeys.add(`att-${dk}:${sid}:ছুটি`);
+          mutateAndSync(() => { const s = state.soldiers.find(x => x.id === sid); if (s) { s.status = 'ছুটিতে'; s.leaveFrom = leaveFrom; s.leaveTo = leaveTo; s.leaveDays = leaveDays; } state.attendance[dk] = Object.assign({}, state.attendance[dk], { [sid]: 'ছুটি' }); leaveModalSoldierId = null; }, `ছুটি সংরক্ষিত: ${leaveFrom} থেকে ${leaveTo} পর্যন্ত (${leaveDays} দিন)`);
           return;
         }
         if (form.id === 'portalSettingsForm') { const fd = new FormData(form); mutateAndSync(() => { state.settings.portalTitle = String(fd.get('portalTitle') || state.settings.portalTitle); state.settings.unitSubtitle = String(fd.get('unitSubtitle') || state.settings.unitSubtitle); }, 'সেটিংস সংরক্ষিত হয়েছে'); }
       });
+
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.addEventListener('message', (ev) => {
+          const data = ev.data;
+          if (data?.type === 'open_tab' && data.tab && canAccessTab(data.tab)) {
+            state.activeTab = data.tab;
+            writeActiveTabStorage(data.tab);
+            clearTabUnread(data.tab);
+            render();
+          } else if (data?.type === 'fcm_background_notif') {
+            const tab = data.tab || 'messages';
+            latestNotifTab = tab;
+            if (state.activeTab !== tab || document.hidden) {
+              unreadCounts[tab] = (unreadCounts[tab] || 0) + 1;
+              saveUnreadCounts();
+            }
+            playNotificationBeep();
+            render();
+          }
+        });
+      }
 
       window.addEventListener('beforeunload', () => {
         isUnloadingPage = true;
@@ -1565,17 +2063,18 @@
         channel.onmessage = (ev) => {
           const data = ev.data;
           if (data?.type === 'state_update' && data.roomId === LOCKED_ROOM_ID && (data.updatedAt || 0) > (state.updatedAt || 0)) {
-            const prevMessages = state.messages;
+            const prevSnapshot = Object.assign({}, state);
             const localSession = state.session || readSessionStorage();
             const localTab = state.activeTab || readActiveTabStorage();
             const localAdminSub = state.adminSubTab || readAdminSubStorage();
             state = Object.assign(createDefaultState(), data.payload, { roomId: LOCKED_ROOM_ID, session: localSession, activeTab: localTab, adminSubTab: localAdminSub });
-            scanIncomingMessages(prevMessages, state.messages);
+            scanIncomingFeedUpdates(prevSnapshot, state);
             render();
           }
         };
       }
 
+      registerServiceWorkerForNotifs();
       enforceLockedRoom();
       render();
       pullFromCloud(false);
