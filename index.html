@@ -657,7 +657,7 @@
               <div id="rpSoldierPickerWrap" class="hidden space-y-1.5">
                 <label class="block text-xs text-emerald-300">কোন সৈনিকের আইডিতে লগইন করতে চান?</label>
                 <select id="loginSoldierSelect" class="w-full surface-input border border-emerald-500/40 rounded-xl px-3 py-2.5 text-sm text-white">
-                  ${state.soldiers.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)} — ${escapeHtml(s.id)}${s.armyNo ? ` (${escapeHtml(s.armyNo)})` : ''}</option>`).join('')}
+                  ${state.soldiers.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.armyNo || s.id)} — ${escapeHtml(s.name)}</option>`).join('')}
                 </select>
               </div>
               <div>
