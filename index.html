@@ -139,7 +139,46 @@
       const CUSTOM_RINGTONE_KEY = 'rp_37_st_custom_ringtone_v1';
       const CHANNEL_NAME = 'rp_37_st_battalion_sync_v4';
       const LOCKED_ROOM_ID = '37st-rp-main';
-      const AUTO_LOGOUT_DELAY_MS = 8000;
+      const AUTO_LOGOUT_DELAY_MS = 5 * 60 * 1000;
+
+      const DUTY_TYPE_SHIFT_MAP = {
+        'আরপি': [
+          { value: '০৬:০০ - ১২:০০', label: 'সকাল ৬টা - দুপুর ১২টা (০৬:০০ - ১২:০০)' },
+          { value: '১২:০০ - ১৮:০০', label: 'দুপুর ১২টা - সন্ধ্যা ৬টা (১২:০০ - ১৮:০০)' }
+        ],
+        'নাইট আরপি': [
+          { value: '১৮:০০ - ২২:০০', label: 'সন্ধ্যা ৬টা - রাত ১০টা (১৮:০০ - ২২:০০)' }
+        ],
+        'টহল আরপি': [
+          { value: '০৬:০০ - ১২:০০', label: 'সকাল ৬টা - দুপুর ১২টা (০৬:০০ - ১২:০০)' },
+          { value: '১২:০০ - ১৮:০০', label: 'দুপুর ১২টা - সন্ধ্যা ৬টা (১২:০০ - ১৮:০০)' }
+        ],
+        'নাইট টহল আরপি': [
+          { value: '১৮:০০ - ২২:০০', label: 'সন্ধ্যা ৬টা - রাত ১০টা (১৮:০০ - ২২:০০)' }
+        ],
+        'মেস আরপি': [
+          { value: '২০:০০ - ২২:০০', label: 'রাতের খাবারের সময় (২০:০০ - ২২:০০)' }
+        ]
+      };
+
+      const DUTY_TYPE_OPTIONS = Object.keys(DUTY_TYPE_SHIFT_MAP);
+
+      const ALL_SHIFT_OPTIONS = [
+        { value: '০৬:০০ - ১২:০০', label: 'সকাল ৬টা - দুপুর ১২টা (০৬:০০ - ১২:০০)' },
+        { value: '১২:০০ - ১৮:০০', label: 'দুপুর ১২টা - সন্ধ্যা ৬টা (১২:০০ - ১৮:০০)' },
+        { value: '১৮:০০ - ২২:০০', label: 'সন্ধ্যা ৬টা - রাত ১০টা (১৮:০০ - ২২:০০)' },
+        { value: '২০:০০ - ২২:০০', label: 'রাতের খাবারের সময় (২০:০০ - ২২:০০)' }
+      ];
+
+      function getShiftOptionsForDutyType(dutyType) {
+        return DUTY_TYPE_SHIFT_MAP[dutyType] || DUTY_TYPE_SHIFT_MAP['আরপি'];
+      }
+
+      const SHARED_SUBPATHS = [
+        'roomId', 'updatedAt', 'theme', 'settings', 'soldiers', 'rpDuties',
+        'dutyList', 'todaysOrders', 'nightReports', 'messages', 'attendance',
+        'requests', 'syncLogs'
+      ];
 
       const COMMAND_ROLES = [
         { id: 'অ্যাডমিন', rank: 'কমান্ড', name: 'অ্যাডমিন', status: 'কমান্ড ডেস্ক', group: 'command' },
@@ -180,7 +219,141 @@
       }
 
       function todayIso() {
-        return new Date().toISOString().slice(0, 10);
+        const d = new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+      }
+
+      function bnDigitsToAscii(str) {
+        const map = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' };
+        return String(str || '').replace(/[০-৯]/g, ch => map[ch] || ch);
+      }
+
+      function isSafeImageDataUrl(url) {
+        if (!url || typeof url !== 'string') return false;
+        if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(url)) return true;
+        if (/^https?:\/\//i.test(url)) return true;
+        return false;
+      }
+
+      function sanitizeImgSrc(url) {
+        return isSafeImageDataUrl(url) ? url : '';
+      }
+
+      function parseShiftRange(shiftStr) {
+        const ascii = bnDigitsToAscii(String(shiftStr || '')).trim();
+        const matches = ascii.match(/(\d{1,2})\s*:\s*(\d{2})/g);
+        if (!matches || matches.length < 2) return null;
+        const toMin = (part) => {
+          const [h, m] = part.split(':').map(Number);
+          if (Number.isNaN(h) || Number.isNaN(m) || h > 23 || m > 59) return null;
+          return h * 60 + m;
+        };
+        const start = toMin(matches[0]);
+        const end = toMin(matches[1]);
+        if (start === null || end === null) return null;
+        return { start, end };
+      }
+
+      function isWithinShiftAtMinutes(range, curMin) {
+        if (!range) return false;
+        if (range.start === range.end) return true;
+        if (range.end > range.start) {
+          return curMin >= range.start && curMin < range.end;
+        }
+        return curMin >= range.start || curMin < range.end;
+      }
+
+      function hasShiftEndedOnDate(range, dateKey, nowDate = new Date()) {
+        if (!range) return false;
+        const today = todayIso();
+        if (dateKey < today) return true;
+        if (dateKey > today) return false;
+        const curMin = nowDate.getHours() * 60 + nowDate.getMinutes();
+        if (range.end > range.start) {
+          return curMin >= range.end;
+        }
+        return curMin >= range.end && curMin < range.start;
+      }
+
+      function getSoldierLeaveState(soldier, dateKey = todayIso()) {
+        const from = soldier?.leaveFrom || '';
+        const to = soldier?.leaveTo || '';
+        if (!from || !to) return { mode: 'none' };
+        if (dateKey >= from && dateKey <= to) return { mode: 'on_leave' };
+        if (dateKey > to) return { mode: 'expired' };
+        return { mode: 'upcoming' };
+      }
+
+      function getSoldierDutyStateForDate(soldierId, dateKey = todayIso(), nowDate = new Date()) {
+        const curMin = nowDate.getHours() * 60 + nowDate.getMinutes();
+        const matchingDuties = (state.dutyList || []).filter(d => d && d.soldierId === soldierId);
+        let activeNow = false;
+        let anyEnded = false;
+        for (const d of matchingDuties) {
+          const range = parseShiftRange(d.shift);
+          if (!range) continue;
+          if (dateKey === todayIso() && isWithinShiftAtMinutes(range, curMin)) {
+            activeNow = true;
+          }
+          if (hasShiftEndedOnDate(range, dateKey, nowDate)) {
+            anyEnded = true;
+          }
+        }
+        return { activeNow, anyEnded, hasDuties: matchingDuties.length > 0 };
+      }
+
+      function computeEffectiveSoldierStatus(soldier, dateKey = todayIso(), nowDate = new Date()) {
+        if (!soldier) return 'অফ ডিউটি';
+        const leaveInfo = getSoldierLeaveState(soldier, dateKey);
+        if (leaveInfo.mode === 'on_leave') {
+          return 'ছুটিতে';
+        }
+        if (leaveInfo.mode === 'expired') {
+          const dutyInfo = getSoldierDutyStateForDate(soldier.id, dateKey, nowDate);
+          return dutyInfo.activeNow ? 'অন ডিউটি' : 'অফ ডিউটি';
+        }
+        const dutyInfo = getSoldierDutyStateForDate(soldier.id, dateKey, nowDate);
+        if (dutyInfo.activeNow) return 'অন ডিউটি';
+        if (soldier.status === 'অসুস্থ') return 'অসুস্থ';
+        if (dutyInfo.anyEnded) return 'অফ ডিউটি';
+        if (soldier.status === 'ছুটিতে') return 'অফ ডিউটি';
+        return soldier.status || 'অফ ডিউটি';
+      }
+
+      function computeEffectiveAttendanceStatus(soldier, dateKey = todayIso(), nowDate = new Date()) {
+        const dayMap = state.attendance?.[dateKey] || {};
+        const recorded = dayMap[soldier.id];
+        if (recorded === 'অনুপস্থিত') return 'অনুপস্থিত';
+
+        const leaveInfo = getSoldierLeaveState(soldier, dateKey);
+        if (leaveInfo.mode === 'on_leave') return 'ছুটি';
+        if (leaveInfo.mode === 'expired') {
+          const dutyInfo = getSoldierDutyStateForDate(soldier.id, dateKey, nowDate);
+          return dutyInfo.activeNow ? 'অন ডিউটি' : 'অফ ডিউটি';
+        }
+
+        const dutyInfo = getSoldierDutyStateForDate(soldier.id, dateKey, nowDate);
+        if (dutyInfo.activeNow) return 'অন ডিউটি';
+        if (dutyInfo.anyEnded) return 'অফ ডিউটি';
+        if (recorded === 'ছুটি') return 'অফ ডিউটি';
+        if (recorded === 'উপস্থিত') return 'অফ ডিউটি';
+        return recorded || 'অফ ডিউটি';
+      }
+
+      function syncScheduleStatusesInState(nowDate = new Date()) {
+        const today = todayIso();
+        let mutated = false;
+        (state.soldiers || []).forEach(s => {
+          const nextStatus = computeEffectiveSoldierStatus(s, today, nowDate);
+          if (s.status !== nextStatus) {
+            s.status = nextStatus;
+            mutated = true;
+          }
+        });
+        return mutated;
       }
 
       function createDefaultState() {
@@ -212,6 +385,7 @@
           callDirectoryFilter: 'ALL',
           editingSoldierId: null,
           homeDetailCard: null,
+          selectedDutyType: 'আরপি',
           soldiers: [
             { id: 'RP-3701', armyNo: 'BD-3701', name: 'করিম', rank: 'সৈনিক', batch: '১ম ব্যাচ', pin: '1111', phone: '01700000001', whatsapp: '01700000001', role: 'আরপি', status: 'অন ডিউটি', photoData: '' },
             { id: 'RP-3702', armyNo: 'BD-3702', name: 'রফিক', rank: 'ল্যান্স কর্পোরাল', batch: '২য় ব্যাচ', pin: '2222', phone: '01700000002', whatsapp: '01700000002', role: 'আরপি', status: 'অন ডিউটি', photoData: '' },
@@ -228,14 +402,14 @@
             }
           ],
           dutyList: [
-            { id: 'D-1', soldierId: 'RP-3701', soldierName: 'সৈনিক করিম', location: 'মেইন গেট', shift: '০৬:০০ - ১২:০০', status: 'Assigned' },
-            { id: 'D-2', soldierId: 'RP-3702', soldierName: 'ল্যান্স কর্পোরাল রফিক', location: 'কোয়ার্টার গার্ড', shift: '১২:০০ - ১৮:০০', status: 'Assigned' }
+            { id: 'D-1', soldierId: 'RP-3701', soldierName: 'সৈনিক করিম', dutyType: 'আরপি', location: 'মেইন গেট', shift: '০৬:০০ - ১২:০০', status: 'Assigned' },
+            { id: 'D-2', soldierId: 'RP-3702', soldierName: 'ল্যান্স কর্পোরাল রফিক', dutyType: 'টহল আরপি', location: 'কোয়ার্টার গার্ড', shift: '১২:০০ - ১৮:০০', status: 'Assigned' }
           ],
           todaysOrders: [
             { id: 'O-1', title: 'সকালের ব্রিফিং', detail: '০৫:৪৫ ঘটিকায় প্যারেড গ্রাউন্ডে উপস্থিত থাকুন।', issuedBy: 'অ্যাডমিন', createdAt: nowBn() }
           ],
           nightReports: [
-            { id: 'NR-1', shift: '২২:০০ - ০৪:০০', summary: 'সকল পোস্ট স্বাভাবিক আছে, কোনো অনাকাঙ্ক্ষিত ঘটনা ঘটেনি।', reportedBy: 'আরপি এনসিও', createdAt: nowBn() }
+            { id: 'NR-1', shift: '১৮:০০ - ২২:০০', summary: 'সকল পোস্ট স্বাভাবিক আছে, কোনো অনাকাঙ্ক্ষিত ঘটনা ঘটেনি।', reportedBy: 'আরপি এনসিও', createdAt: nowBn() }
           ],
           messages: [
             { id: 'M-1', sender: 'অ্যাডমিন', role: 'অ্যাডমিন', text: '37 ST Battalion RP Section পোর্টালে স্বাগতম।', photoData: '', createdAt: nowBn() }
@@ -390,6 +564,7 @@
       let isRecordingCall = false;
       let remoteStreamRef = null;
       let speakerGainCtx = null;
+      let recordMixCtx = null;
 
       async function applyAudioOutputRoute(useSpeaker) {
         const audioEl = document.getElementById('remoteAudio');
@@ -446,10 +621,10 @@
         if (!userId) return '';
         const cmdMap = state.settings?.commandAvatars || {};
         if (Object.prototype.hasOwnProperty.call(cmdMap, userId) && cmdMap[userId]) {
-          return cmdMap[userId];
+          return sanitizeImgSrc(cmdMap[userId]);
         }
         const s = (state.soldiers || []).find(x => x.id === userId || x.armyNo === userId);
-        return s?.photoData || s?.avatar || '';
+        return sanitizeImgSrc(s?.photoData || s?.avatar || '');
       }
 
       function formatCallDuration(sec) {
@@ -478,15 +653,15 @@
         if (!isRecordingCall) {
           try {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            const mixCtx = new AudioCtx();
-            const dest = mixCtx.createMediaStreamDestination();
+            recordMixCtx = new AudioCtx();
+            const dest = recordMixCtx.createMediaStreamDestination();
             let hasTrack = false;
             if (localStream && localStream.getAudioTracks().length) {
-              mixCtx.createMediaStreamSource(localStream).connect(dest);
+              recordMixCtx.createMediaStreamSource(localStream).connect(dest);
               hasTrack = true;
             }
             if (remoteStreamRef && remoteStreamRef.getAudioTracks().length) {
-              mixCtx.createMediaStreamSource(remoteStreamRef).connect(dest);
+              recordMixCtx.createMediaStreamSource(remoteStreamRef).connect(dest);
               hasTrack = true;
             }
             const streamToRecord = hasTrack ? dest.stream : localStream;
@@ -513,7 +688,7 @@
                 showToast('কল রেকর্ডিং ডাউনলোড হয়েছে।', 'success');
               }
               recordedChunks = [];
-              mixCtx.close().catch(() => {});
+              if (recordMixCtx) { recordMixCtx.close().catch(() => {}); recordMixCtx = null; }
             };
             mediaRecorder.start();
             isRecordingCall = true;
@@ -543,7 +718,7 @@
           name: s.name || s.id,
           phone: s.phone || '',
           whatsapp: s.whatsapp || s.phone || '',
-          status: s.status || 'অন ডিউটি',
+          status: computeEffectiveSoldierStatus(s, todayIso()),
           group: 'soldier'
         }));
         const ids = new Set(soldiers.map(u => u.id));
@@ -582,9 +757,11 @@
                 ? 'কল কেটে গেছে'
                 : 'রিং হচ্ছে... অপেক্ষা করুন';
 
+        const safeBg = sanitizeImgSrc(activeCall.peerPhoto);
+
         overlay.innerHTML = `
-          ${activeCall.peerPhoto ? `
-            <div class="absolute inset-0 bg-cover bg-center scale-105 opacity-75 pointer-events-none" style="background-image:url('${escapeHtml(activeCall.peerPhoto)}')"></div>
+          ${safeBg ? `
+            <div class="absolute inset-0 bg-cover bg-center scale-105 opacity-75 pointer-events-none" style="background-image:url('${escapeHtml(safeBg)}')"></div>
             <div class="absolute inset-0 bg-gradient-to-b from-slate-950/75 via-slate-950/45 to-slate-950/90 pointer-events-none"></div>
           ` : ''}
 
@@ -803,7 +980,7 @@
           await fetch(`${FIREBASE_DB_BASE_URL}/rooms/${encodeURIComponent(LOCKED_ROOM_ID)}/calls/${encodeURIComponent(current.callId)}.json`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: nextStatus })
+            body: JSON.stringify({ status: nextStatus, endedAt: Date.now() })
           }).catch(() => {});
         }
         cleanupCall(true);
@@ -832,6 +1009,14 @@
           if (!res.ok) return;
           const calls = await res.json();
           if (!calls || typeof calls !== 'object') return;
+          const nowTs = Date.now();
+
+          for (const [key, c] of Object.entries(calls)) {
+            if (!c || (nowTs - Number(c.createdAt || 0)) > 120000) {
+              fetch(`${FIREBASE_DB_BASE_URL}/rooms/${encodeURIComponent(LOCKED_ROOM_ID)}/calls/${encodeURIComponent(key)}.json`, { method: 'DELETE' }).catch(() => {});
+            }
+          }
+
           const entries = Object.values(calls).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
           if (!activeCall) {
@@ -840,7 +1025,7 @@
               : entries.find(c =>
                   c.calleeId === me &&
                   c.status === 'ringing' &&
-                  (Date.now() - (c.createdAt || 0)) < 60000
+                  (nowTs - (c.createdAt || 0)) < 60000
                 );
             if (incoming) {
               activeCall = {
@@ -985,8 +1170,9 @@
 
       function renderSingleMessageCard(m) {
         const delBtn = renderAdminDeleteBtn('data-del-message', m.id, 'ডিলিট');
-        const photoHtml = m.photoData
-          ? `<div class="space-y-1.5"><img src="${m.photoData}" alt="Message photo" data-download-name="${escapeHtml(m.id || 'rp-message')}" class="zoomable-img max-h-60 w-auto rounded-xl border border-slate-700" /><div class="no-print flex items-center gap-2"><button type="button" data-download-msg-photo="${escapeHtml(m.id)}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-500/40 transition">⬇ ডাউনলোড</button></div></div>`
+        const safePhoto = sanitizeImgSrc(m.photoData);
+        const photoHtml = safePhoto
+          ? `<div class="space-y-1.5"><img src="${escapeHtml(safePhoto)}" alt="Message photo" data-download-name="${escapeHtml(m.id || 'rp-message')}" class="zoomable-img max-h-60 w-auto rounded-xl border border-slate-700" /><div class="no-print flex items-center gap-2"><button type="button" data-download-msg-photo="${escapeHtml(m.id)}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-500/40 transition">⬇ ডাউনলোড</button></div></div>`
           : '';
         return `<div data-msg-id="${escapeHtml(m.id)}" class="p-3 rounded-xl bg-slate-900/75 border border-slate-800 flex items-start justify-between gap-3"><div class="min-w-0 flex-1 space-y-1.5"><div class="flex justify-between gap-2 text-xs"><span class="font-bold text-sky-300">${escapeHtml(m.sender)} <span class="text-slate-400 font-normal">(${escapeHtml(m.role)})</span></span><span class="text-slate-500">${escapeHtml(m.createdAt)}</span></div>${m.text ? `<p class="text-sm text-slate-100 break-words">${escapeHtml(m.text)}</p>` : ''}${photoHtml}</div>${delBtn}</div>`;
       }
@@ -1042,7 +1228,7 @@
       }
 
       async function downloadImageData(dataUrl, filename = 'rp-message-photo.jpg') {
-        if (!dataUrl) {
+        if (!dataUrl || !isSafeImageDataUrl(dataUrl)) {
           showToast('ডাউনলোড করার মতো ছবি নেই।', 'error');
           return;
         }
@@ -1121,13 +1307,13 @@
       }
 
       function buildAttendanceWhatsappSheet(dateKey) {
-        const dayMap = state.attendance[dateKey] || {};
-        const presentList = [];
+        const onDutyList = [];
+        const offDutyList = [];
         const leaveList = [];
         const absentList = [];
 
         state.soldiers.forEach((s) => {
-          const status = dayMap[s.id] || 'উপস্থিত';
+          const status = computeEffectiveAttendanceStatus(s, dateKey);
           const label = formatSoldierLabel(s);
           if (status === 'ছুটি') {
             const leaveInfo = (s.leaveFrom && s.leaveTo)
@@ -1136,17 +1322,22 @@
             leaveList.push(`${leaveList.length + 1}. ${label} — ${leaveInfo}`);
           } else if (status === 'অনুপস্থিত') {
             absentList.push(`${absentList.length + 1}. ${label}`);
+          } else if (status === 'অফ ডিউটি') {
+            offDutyList.push(`${offDutyList.length + 1}. ${label}`);
           } else {
-            presentList.push(`${presentList.length + 1}. ${label}`);
+            onDutyList.push(`${onDutyList.length + 1}. ${label}`);
           }
         });
 
         return [
           `*${state.settings.portalTitle} — হাজিরা স্টেট (${dateKey})*`,
-          `মোট: ${state.soldiers.length} | উপস্থিত: ${presentList.length} | ছুটিতে: ${leaveList.length} | অনুপস্থিত: ${absentList.length}`,
+          `মোট: ${state.soldiers.length} | অন ডিউটি: ${onDutyList.length} | অফ ডিউটি: ${offDutyList.length} | ছুটিতে: ${leaveList.length} | অনুপস্থিত: ${absentList.length}`,
           '',
-          `*✅ উপস্থিত (${presentList.length}):*`,
-          ...(presentList.length ? presentList : ['নেই']),
+          `*✅ অন ডিউটি (${onDutyList.length}):*`,
+          ...(onDutyList.length ? onDutyList : ['নেই']),
+          '',
+          `*⏸️ অফ ডিউটি (${offDutyList.length}):*`,
+          ...(offDutyList.length ? offDutyList : ['নেই']),
           '',
           `*🏖️ ছুটিতে (${leaveList.length}):*`,
           ...(leaveList.length ? leaveList : ['নেই']),
@@ -1252,6 +1443,7 @@
             session: savedSession,
             activeTab: savedTab,
             adminSubTab: savedAdminSub,
+            selectedDutyType: DUTY_TYPE_SHIFT_MAP[parsed.selectedDutyType] ? parsed.selectedDutyType : 'আরপি',
             settings: Object.assign(def.settings, parsed.settings || {}, {
               passwords: Object.assign(def.settings.passwords, parsed.settings?.passwords || {}),
               commandAvatars: Object.assign(def.settings.commandAvatars, parsed.settings?.commandAvatars || {})
@@ -1285,6 +1477,7 @@
       }
 
       let state = loadLocalState();
+      syncScheduleStatusesInState();
       let cloudOnline = false;
       let lastSyncTime = 'এখনও হয়নি';
       let isSyncing = false;
@@ -1523,7 +1716,9 @@
               const ctx = canvas.getContext('2d');
               if (!ctx) { resolve(String(reader.result || '')); return; }
               ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-              resolve(canvas.toDataURL('image/jpeg', quality));
+              const out = canvas.toDataURL('image/jpeg', quality);
+              if (!isSafeImageDataUrl(out)) return reject(new Error('INVALID_IMAGE'));
+              resolve(out);
             };
             img.onerror = reject; img.src = String(reader.result || '');
           };
@@ -1545,7 +1740,9 @@
               const ctx = canvas.getContext('2d');
               if (!ctx) { resolve(String(reader.result || '')); return; }
               ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-              resolve(canvas.toDataURL('image/jpeg', quality));
+              const out = canvas.toDataURL('image/jpeg', quality);
+              if (!isSafeImageDataUrl(out)) return reject(new Error('INVALID_IMAGE'));
+              resolve(out);
             };
             img.onerror = reject; img.src = String(reader.result || '');
           };
@@ -1632,7 +1829,7 @@
         const prevDutyIds = new Set(prevDuties.map(d => d?.id));
         for (const d of nextDuties) {
           if (d?.id && !prevDutyIds.has(d.id)) {
-            triggerPortalNotification({ key: 'duty-' + d.id, tab: 'duties', title: 'নতুন ডিউটি লিস্ট', body: `${d.soldierName || ''} — ${d.location || ''} (${d.shift || ''})`, actorName: '' });
+            triggerPortalNotification({ key: 'duty-' + d.id, tab: 'duties', title: 'নতুন ডিউটি লিস্ট', body: `${d.soldierName || ''} • ${d.dutyType || 'আরপি'} — ${d.location || ''} (${d.shift || ''})`, actorName: '' });
             changed = true; hasOtherChange = true;
           }
         }
@@ -1719,19 +1916,33 @@
       }
 
       function sharedPayload(s) {
-        const { session, activeTab, adminSubTab, soldierSearch, callSearch, callDirectoryFilter, editingSoldierId, homeDetailCard, ...shared } = s;
+        const { session, activeTab, adminSubTab, soldierSearch, callSearch, callDirectoryFilter, editingSoldierId, homeDetailCard, selectedDutyType, ...shared } = s;
         shared.roomId = LOCKED_ROOM_ID;
         return shared;
       }
 
-      async function pushToCloud(manual = false) {
+      function buildSubpathPatchBody(paths = SHARED_SUBPATHS) {
+        const payload = sharedPayload(state);
+        const body = {};
+        paths.forEach(p => {
+          if (Object.prototype.hasOwnProperty.call(payload, p)) {
+            body[p] = payload[p];
+          }
+        });
+        body.roomId = LOCKED_ROOM_ID;
+        body.updatedAt = state.updatedAt;
+        return body;
+      }
+
+      async function pushToCloud(manual = false, paths = SHARED_SUBPATHS) {
         if (isSyncing) return;
         enforceLockedRoom(); isSyncing = true; state.updatedAt = Date.now();
-        addSyncLog(manual ? 'ম্যানুয়াল ক্লাউড আপলোড' : 'অটো ক্লাউড সিঙ্ক');
+        addSyncLog(manual ? 'ম্যানুয়াল ক্লাউড আপলোড (PATCH)' : 'অটো ক্লাউড সিঙ্ক (PATCH)');
         saveLocalState(true);
         try {
+          const patchBody = buildSubpathPatchBody(paths);
           const res = await fetch(`${FIREBASE_DB_BASE_URL}/rooms/${encodeURIComponent(LOCKED_ROOM_ID)}.json`, {
-            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sharedPayload(state))
+            method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patchBody)
           });
           if (!res.ok) throw new Error('HTTP ' + res.status);
           cloudOnline = true; lastSyncTime = new Date().toLocaleTimeString('bn-BD');
@@ -1740,32 +1951,55 @@
         finally { isSyncing = false; if (manual && !isUserTypingOrFocused() && !isModalOrLoginActive()) render(); }
       }
 
+      function mergeRemoteCollectionById(localArr, remoteArr) {
+        const map = new Map();
+        (Array.isArray(localArr) ? localArr : []).forEach(item => { if (item && item.id) map.set(item.id, item); });
+        (Array.isArray(remoteArr) ? remoteArr : []).forEach(item => { if (item && item.id) map.set(item.id, item); });
+        return Array.from(map.values());
+      }
+
       async function pullFromCloud(manual = false) {
         if (isSyncing) return;
         enforceLockedRoom(); isSyncing = true;
         try {
-          const res = await fetch(`${FIREBASE_DB_BASE_URL}/rooms/${encodeURIComponent(LOCKED_ROOM_ID)}.json`, { cache: 'no-store' });
+          const res = await fetch(`${FIREBASE_DB_BASE_URL}/rooms/${encodeURIComponent(LOCKED_ROOM_ID)}.json?shallow=false`, { cache: 'no-store' });
           if (!res.ok) throw new Error('HTTP ' + res.status);
           const remote = await res.json();
           cloudOnline = true; lastSyncTime = new Date().toLocaleTimeString('bn-BD');
           if (remote) {
             const prevSnapshot = Object.assign({}, state);
-            if ((remote.updatedAt || 0) > (state.updatedAt || 0)) {
+            const remoteUpdated = Number(remote.updatedAt || 0);
+            const localUpdated = Number(state.updatedAt || 0);
+            const hasRemoteDiff = remoteUpdated !== localUpdated || JSON.stringify(remote.messages || []).length !== JSON.stringify(state.messages || []).length;
+
+            if (hasRemoteDiff) {
               const localSession = state.session || readSessionStorage();
               const localTab = state.activeTab || readActiveTabStorage();
               const localAdminSub = state.adminSubTab || readAdminSubStorage();
               const localTheme = state.theme;
               const localCallFilter = state.callDirectoryFilter;
               const localCallSearch = state.callSearch;
+              const localDutyType = state.selectedDutyType;
+
+              const mergedMessages = remoteUpdated > localUpdated
+                ? (remote.messages || state.messages)
+                : mergeRemoteCollectionById(state.messages, remote.messages);
+              const mergedAttendance = Object.assign({}, state.attendance || {}, remote.attendance || {});
+
               state = Object.assign(createDefaultState(), state, remote, {
                 roomId: LOCKED_ROOM_ID, session: localSession, activeTab: localTab,
                 adminSubTab: localAdminSub, theme: remote.theme || localTheme,
-                callDirectoryFilter: localCallFilter, callSearch: localCallSearch, editingSoldierId: null,
+                callDirectoryFilter: localCallFilter, callSearch: localCallSearch,
+                selectedDutyType: localDutyType, editingSoldierId: null,
+                messages: mergedMessages,
+                attendance: mergedAttendance,
+                updatedAt: Math.max(remoteUpdated, localUpdated),
                 settings: Object.assign(createDefaultState().settings, remote.settings || {}, {
                   passwords: Object.assign(createDefaultState().settings.passwords, remote.settings?.passwords || {}),
                   commandAvatars: Object.assign(createDefaultState().settings.commandAvatars, remote.settings?.commandAvatars || {})
                 })
               });
+              syncScheduleStatusesInState();
               pendingCommandAvatars = Object.assign({ 'অ্যাডমিন': '', 'আরপি টু আইসি': '', 'আরপি এনসিও': '' }, state.settings?.commandAvatars || {});
               saveLocalState(false);
               const diff = scanIncomingFeedUpdates(prevSnapshot, state);
@@ -1774,6 +2008,7 @@
               else patchHeaderAndBadgesOnly();
               if (manual) showToast('ক্লাউড থেকে নতুন ডেটা আপডেট হয়েছে', 'success');
             } else {
+              syncScheduleStatusesInState();
               scanIncomingFeedUpdates(prevSnapshot, Object.assign({}, state, remote));
               if (manual) { showToast('ইতোমধ্যে সর্বশেষ ডেটা রয়েছে', 'info'); if (!isUserTypingOrFocused() && !isModalOrLoginActive()) render(); }
             }
@@ -1782,11 +2017,15 @@
         finally { isSyncing = false; }
       }
 
-      function mutateAndSync(mutator, toastMsg) {
-        mutator(); enforceLockedRoom(); state.updatedAt = Date.now();
-        saveLocalState(true); render();
+      function mutateAndSync(mutator, toastMsg, paths = SHARED_SUBPATHS) {
+        mutator();
+        syncScheduleStatusesInState();
+        enforceLockedRoom();
+        state.updatedAt = Date.now();
+        saveLocalState(true);
+        render();
         if (toastMsg) showToast(toastMsg, 'success');
-        pushToCloud(false);
+        pushToCloud(false, paths);
       }
 
       function triggerPrintReport(titleText) {
@@ -1851,7 +2090,7 @@
       }
 
       function renderSoldierEditor(s) {
-        const previewPhoto = pendingEditSoldierPhotoData !== null ? pendingEditSoldierPhotoData : (s.photoData || '');
+        const previewPhoto = sanitizeImgSrc(pendingEditSoldierPhotoData !== null ? pendingEditSoldierPhotoData : (s.photoData || ''));
         return `
           <form data-edit-soldier-form="${escapeHtml(s.id)}" class="p-4 bg-slate-900/95 border border-sky-500/40 rounded-xl space-y-3 my-2">
             <div class="text-xs font-bold text-sky-300">প্রোফাইল, ছবি (সর্বোচ্চ ৫ MB), সেনা নাম্বার, ব্যাচ ও পাসওয়ার্ড আপডেট — ${escapeHtml(s.armyNo || s.id)}</div>
@@ -1878,7 +2117,7 @@
               <input name="phone" value="${escapeHtml(s.phone || '')}" placeholder="মোবাইল নাম্বার" class="surface-input border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm" />
               <input name="whatsapp" value="${escapeHtml(s.whatsapp || '')}" placeholder="হোয়াটসঅ্যাপ নাম্বার" class="surface-input border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm" />
               <select name="status" class="surface-input border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm">
-                ${['অন ডিউটি', 'ছুটিতে', 'অফ ডিউটি', 'অসুস্থ'].map(st => `<option value="${st}" ${s.status === st ? 'selected' : ''}>${st}</option>`).join('')}
+                ${['অন ডিউটি', 'অফ ডিউটি', 'ছুটিতে', 'অসুস্থ'].map(st => `<option value="${st}" ${s.status === st ? 'selected' : ''}>${st}</option>`).join('')}
               </select>
               <input name="pin" value="${escapeHtml(s.pin)}" placeholder="পাসওয়ার্ড / পিন" required class="surface-input border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm font-mono" />
             </div>
@@ -1901,16 +2140,17 @@
         if (tab === 'home') {
           const pendingReqList = state.requests.filter(r => formatRequestStatusLabel(r.status) === 'Pending');
           const pendingReq = pendingReqList.length;
-          const onDutyCount = state.soldiers.filter(s => s.status === 'অন ডিউটি').length;
+          const today = todayIso();
+          const onDutyCount = state.soldiers.filter(s => computeEffectiveSoldierStatus(s, today) === 'অন ডিউটি').length;
           const myPhoto = getUserAvatar(state.session.id);
 
           const renderHomeDetailPanel = () => {
             if (!state.homeDetailCard) return '';
             if (state.homeDetailCard === 'soldiers') {
-              return `<div class="glass-card p-4 space-y-2.5"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-white">মোট সৈনিকের তালিকা (${state.soldiers.length} জন)</h3><button type="button" data-close-home-detail class="text-xs text-slate-400 hover:text-white">বন্ধ করুন</button></div><div class="grid sm:grid-cols-2 md:grid-cols-3 gap-2">${state.soldiers.map(s => `<div class="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs flex items-center gap-2.5">${s.photoData ? `<img src="${escapeHtml(s.photoData)}" class="zoomable-img w-9 h-9 rounded-lg object-cover border border-slate-700 shrink-0" />` : '<div class="w-9 h-9 rounded-lg bg-slate-800 flex items-center justify-center shrink-0">👤</div>'}<div><div class="font-semibold text-white">${escapeHtml(s.rank)} ${escapeHtml(s.name)}</div><div class="text-slate-400">${escapeHtml(s.armyNo || s.id)} • ${escapeHtml(s.batch || '-')} • ${escapeHtml(s.status)}</div></div></div>`).join('')}</div></div>`;
+              return `<div class="glass-card p-4 space-y-2.5"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-white">মোট সৈনিকের তালিকা (${state.soldiers.length} জন)</h3><button type="button" data-close-home-detail class="text-xs text-slate-400 hover:text-white">বন্ধ করুন</button></div><div class="grid sm:grid-cols-2 md:grid-cols-3 gap-2">${state.soldiers.map(s => { const effSt = computeEffectiveSoldierStatus(s, today); const p = sanitizeImgSrc(s.photoData); return `<div class="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs flex items-center gap-2.5">${p ? `<img src="${escapeHtml(p)}" class="zoomable-img w-9 h-9 rounded-lg object-cover border border-slate-700 shrink-0" />` : '<div class="w-9 h-9 rounded-lg bg-slate-800 flex items-center justify-center shrink-0">👤</div>'}<div><div class="font-semibold text-white">${escapeHtml(s.rank)} ${escapeHtml(s.name)}</div><div class="text-slate-400">${escapeHtml(s.armyNo || s.id)} • ${escapeHtml(s.batch || '-')} • ${escapeHtml(effSt)}</div></div></div>`; }).join('')}</div></div>`;
             }
             if (state.homeDetailCard === 'duties') {
-              return `<div class="glass-card p-4 space-y-2.5"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-white">চলমান ডিউটি (${state.dutyList.length})</h3><button type="button" data-close-home-detail class="text-xs text-slate-400 hover:text-white">বন্ধ করুন</button></div><div class="space-y-1.5 text-xs">${state.dutyList.map(d => `<div class="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 flex justify-between"><span><strong class="text-white">${escapeHtml(d.soldierName)}</strong> — ${escapeHtml(d.location)}</span><span class="text-sky-300">${escapeHtml(d.shift)}</span></div>`).join('')}</div></div>`;
+              return `<div class="glass-card p-4 space-y-2.5"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-white">চলমান ডিউটি (${state.dutyList.length})</h3><button type="button" data-close-home-detail class="text-xs text-slate-400 hover:text-white">বন্ধ করুন</button></div><div class="space-y-1.5 text-xs">${state.dutyList.map(d => `<div class="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 flex justify-between"><span><strong class="text-white">${escapeHtml(d.soldierName)}</strong> • ${escapeHtml(d.dutyType || 'আরপি')} — ${escapeHtml(d.location)}</span><span class="text-sky-300">${escapeHtml(d.shift)}</span></div>`).join('')}</div></div>`;
             }
             if (state.homeDetailCard === 'orders') {
               return `<div class="glass-card p-4 space-y-2.5"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-white">সর্বশেষ আদেশসমূহ</h3><button type="button" data-close-home-detail class="text-xs text-slate-400 hover:text-white">বন্ধ করুন</button></div><div class="space-y-2 text-xs">${state.todaysOrders.map(o => `<div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800"><div class="font-bold text-amber-300">${escapeHtml(o.title)}</div><div class="text-slate-300 mt-0.5">${escapeHtml(o.detail)}</div></div>`).join('')}</div></div>`;
@@ -1957,14 +2197,15 @@
           return `
             <div class="space-y-5">
               ${isCmd ? `<form id="addRpDutyForm" class="glass-card p-4 space-y-3 no-print"><h3 class="text-sm font-bold text-white">নতুন আরপি দায়িত্ব / প্রোটোকল যুক্ত করুন</h3><input name="title" required placeholder="শিরোনাম" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><textarea name="description" rows="3" required placeholder="বিস্তারিত নির্দেশনা" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"></textarea><div class="flex flex-wrap items-center gap-3"><input id="rpDutyPhotoInput" type="file" accept="image/*" class="text-xs text-slate-300" /><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">সংরক্ষণ করুন</button></div></form>` : ''}
-              <div class="grid md:grid-cols-2 gap-4">${state.rpDuties.map(item => `<div class="glass-card p-4 space-y-3"><div class="flex items-start justify-between gap-2"><h3 class="text-base font-bold text-white">${escapeHtml(item.title)}</h3>${renderAdminDeleteBtn('data-del-rp-duty', item.id, 'অ্যাডমিন ডিলিট')}</div><p class="text-sm text-slate-300 whitespace-pre-line">${escapeHtml(item.description)}</p>${item.photoData ? `<img src="${item.photoData}" alt="${escapeHtml(item.title)}" data-download-name="${escapeHtml(item.id || 'rp-duty')}" class="zoomable-img w-full max-h-60 object-cover rounded-xl border border-slate-700" />` : ''}<div class="text-[11px] text-slate-500">${escapeHtml(item.updatedBy)} • ${escapeHtml(item.updatedAt)}</div></div>`).join('')}</div>
+              <div class="grid md:grid-cols-2 gap-4">${state.rpDuties.map(item => { const p = sanitizeImgSrc(item.photoData); return `<div class="glass-card p-4 space-y-3"><div class="flex items-start justify-between gap-2"><h3 class="text-base font-bold text-white">${escapeHtml(item.title)}</h3>${renderAdminDeleteBtn('data-del-rp-duty', item.id, 'অ্যাডমিন ডিলিট')}</div><p class="text-sm text-slate-300 whitespace-pre-line">${escapeHtml(item.description)}</p>${p ? `<img src="${escapeHtml(p)}" alt="${escapeHtml(item.title)}" data-download-name="${escapeHtml(item.id || 'rp-duty')}" class="zoomable-img w-full max-h-60 object-cover rounded-xl border border-slate-700" />` : ''}<div class="text-[11px] text-slate-500">${escapeHtml(item.updatedBy)} • ${escapeHtml(item.updatedAt)}</div></div>`; }).join('')}</div>
             </div>
           `;
         }
 
         if (tab === 'soldiers') {
           const q = (state.soldierSearch || '').trim().toLowerCase();
-          const filtered = state.soldiers.filter(s => !q || [s.id, s.armyNo, s.name, s.rank, s.batch, s.phone, s.status].some(v => String(v || '').toLowerCase().includes(q)));
+          const today = todayIso();
+          const filtered = state.soldiers.filter(s => !q || [s.id, s.armyNo, s.name, s.rank, s.batch, s.phone, computeEffectiveSoldierStatus(s, today)].some(v => String(v || '').toLowerCase().includes(q)));
           return `
             <div class="space-y-4">
               <div class="glass-card p-4 flex flex-wrap items-center justify-between gap-3 no-print">
@@ -1978,7 +2219,7 @@
                 <div class="overflow-x-auto scroll-thin">
                   <table class="w-full text-left text-xs sm:text-sm border-collapse">
                     <thead><tr class="border-b border-slate-700 text-slate-400"><th class="py-2 px-2">ছবি</th><th class="py-2 px-2">সেনা নং</th><th class="py-2 px-2">পদবি</th><th class="py-2 px-2">নাম</th><th class="py-2 px-2">ব্যাচ</th><th class="py-2 px-2">মোবাইল</th><th class="py-2 px-2">অবস্থা</th>${(isCmd || isAdmin) ? '<th class="py-2 px-2 no-print">অ্যাকশন</th>' : ''}</tr></thead>
-                    <tbody>${filtered.map(s => `<tr class="border-b border-slate-800/80"><td class="py-2 px-2">${s.photoData ? `<img src="${escapeHtml(s.photoData)}" class="zoomable-img w-9 h-9 rounded-lg object-cover border border-slate-700" />` : '<span class="text-slate-500">-</span>'}</td><td class="py-2.5 px-2 font-mono">${escapeHtml(s.armyNo || s.id)}</td><td class="py-2.5 px-2">${escapeHtml(s.rank)}</td><td class="py-2.5 px-2 font-semibold text-white">${escapeHtml(s.name)}</td><td class="py-2.5 px-2">${escapeHtml(s.batch || '-')}</td><td class="py-2.5 px-2">${escapeHtml(s.phone || '-')}</td><td class="py-2.5 px-2">${s.status === 'ছুটিতে' ? `<button type="button" data-open-leave-modal="${escapeHtml(s.id)}" class="px-2.5 py-1 rounded-lg bg-amber-950/70 hover:bg-amber-900/80 border border-amber-500/40 text-amber-200 text-xs font-semibold">ছুটিতে</button>` : escapeHtml(s.status)}</td>${(isCmd || isAdmin) ? `<td class="py-2.5 px-2 no-print whitespace-nowrap space-x-1.5">${isCmd ? `<button type="button" data-edit-soldier="${escapeHtml(s.id)}" class="text-sky-400 hover:underline">সম্পাদনা</button>` : ''}${renderAdminDeleteBtn('data-del-soldier', s.id, 'ডিলিট')}</td>` : ''}</tr>`).join('')}</tbody>
+                    <tbody>${filtered.map(s => { const effStatus = computeEffectiveSoldierStatus(s, today); const p = sanitizeImgSrc(s.photoData); return `<tr class="border-b border-slate-800/80"><td class="py-2 px-2">${p ? `<img src="${escapeHtml(p)}" class="zoomable-img w-9 h-9 rounded-lg object-cover border border-slate-700" />` : '<span class="text-slate-500">-</span>'}</td><td class="py-2.5 px-2 font-mono">${escapeHtml(s.armyNo || s.id)}</td><td class="py-2.5 px-2">${escapeHtml(s.rank)}</td><td class="py-2.5 px-2 font-semibold text-white">${escapeHtml(s.name)}</td><td class="py-2.5 px-2">${escapeHtml(s.batch || '-')}</td><td class="py-2.5 px-2">${escapeHtml(s.phone || '-')}</td><td class="py-2.5 px-2">${effStatus === 'ছুটিতে' ? `<button type="button" data-open-leave-modal="${escapeHtml(s.id)}" class="px-2.5 py-1 rounded-lg bg-amber-950/70 hover:bg-amber-900/80 border border-amber-500/40 text-amber-200 text-xs font-semibold">ছুটিতে</button>` : `<span class="${effStatus === 'অন ডিউটি' ? 'text-emerald-300 font-semibold' : 'text-slate-300'}">${escapeHtml(effStatus)}</span>`}</td>${(isCmd || isAdmin) ? `<td class="py-2.5 px-2 no-print whitespace-nowrap space-x-1.5">${isCmd ? `<button type="button" data-edit-soldier="${escapeHtml(s.id)}" class="text-sky-400 hover:underline">সম্পাদনা</button>` : ''}${renderAdminDeleteBtn('data-del-soldier', s.id, 'ডিলিট')}</td>` : ''}</tr>`; }).join('')}</tbody>
                   </table>
                 </div>
                 ${state.editingSoldierId && isCmd ? (() => { const target = state.soldiers.find(x => x.id === state.editingSoldierId); return target ? renderSoldierEditor(target) : ''; })() : ''}
@@ -1989,7 +2230,54 @@
 
         if (tab === 'duties') {
           const locs = state.settings.customDutyLocations || [];
-          return `<div class="space-y-4">${isCmd ? `<form id="addDutyForm" class="glass-card p-4 grid sm:grid-cols-4 gap-2.5 no-print"><select name="soldierId" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white">${state.soldiers.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.rank)} ${escapeHtml(s.name)}</option>`).join('')}</select><select name="location" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white">${locs.map(l => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`).join('')}</select><input name="shift" placeholder="শিফট (যেমন ০৬:০০ - ১২:০০)" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><button type="submit" class="accent-btn rounded-xl px-4 py-2 text-sm font-semibold">ডিউটি দিন</button></form>` : ''}<div class="glass-card p-4 space-y-2">${state.dutyList.map(d => `<div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-sm"><div><span class="font-bold text-white">${escapeHtml(d.soldierName)}</span><span class="text-slate-400"> • ${escapeHtml(d.location)}</span></div><div class="flex items-center gap-3"><span class="text-sky-300 text-xs">${escapeHtml(d.shift)}</span>${renderAdminDeleteBtn('data-del-duty', d.id, 'ডিলিট')}</div></div>`).join('')}</div></div>`;
+          const activeDutyType = DUTY_TYPE_SHIFT_MAP[state.selectedDutyType] ? state.selectedDutyType : 'আরপি';
+          const shiftOpts = getShiftOptionsForDutyType(activeDutyType);
+          return `
+            <div class="space-y-4">
+              ${isCmd ? `
+                <form id="addDutyForm" class="glass-card p-4 space-y-3 no-print">
+                  <div class="grid sm:grid-cols-4 gap-2.5">
+                    <select name="soldierId" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white">
+                      ${state.soldiers.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.rank)} ${escapeHtml(s.name)}</option>`).join('')}
+                    </select>
+                    <select id="dutyTypeSelect" name="dutyType" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white">
+                      ${DUTY_TYPE_OPTIONS.map(dt => `<option value="${escapeHtml(dt)}" ${activeDutyType === dt ? 'selected' : ''}>${escapeHtml(dt)}</option>`).join('')}
+                    </select>
+                    <select name="location" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white">
+                      ${locs.map(l => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`).join('')}
+                    </select>
+                    <select id="dutyShiftSelect" name="shift" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white">
+                      ${shiftOpts.map(opt => `<option value="${escapeHtml(opt.value)}">${escapeHtml(opt.label)}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-xs text-slate-400">ডিউটি সিলেক্ট করলে নিচের সময় স্বয়ংক্রিয়ভাবে সেট হবে: <strong class="text-sky-300">${escapeHtml(activeDutyType)}</strong></span>
+                    <button type="submit" class="accent-btn rounded-xl px-5 py-2 text-sm font-semibold">ডিউটি দিন</button>
+                  </div>
+                </form>
+              ` : ''}
+              <div class="glass-card p-4 space-y-2">
+                ${state.dutyList.map(d => {
+                  const range = parseShiftRange(d.shift);
+                  const activeNow = range && isWithinShiftAtMinutes(range, new Date().getHours() * 60 + new Date().getMinutes());
+                  return `
+                    <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <div>
+                        <span class="font-bold text-white">${escapeHtml(d.soldierName)}</span>
+                        <span class="ml-2 px-2 py-0.5 rounded-lg text-xs bg-sky-950/90 border border-sky-500/30 text-sky-200 font-semibold">${escapeHtml(d.dutyType || 'আরপি')}</span>
+                        <span class="text-slate-400"> • ${escapeHtml(d.location)}</span>
+                        ${activeNow ? '<span class="ml-2 px-2 py-0.5 rounded-full text-[11px] bg-emerald-950 border border-emerald-500/40 text-emerald-300">লাইভ অন ডিউটি</span>' : ''}
+                      </div>
+                      <div class="flex items-center gap-3">
+                        <span class="text-sky-300 text-xs">${escapeHtml(d.shift)}</span>
+                        ${renderAdminDeleteBtn('data-del-duty', d.id, 'ডিলিট')}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `;
         }
 
         if (tab === 'orders') {
@@ -1997,17 +2285,18 @@
         }
 
         if (tab === 'reports') {
-          return `<div class="space-y-4"><form id="addReportForm" class="glass-card p-4 space-y-3 no-print"><input name="shift" required placeholder="শিফট (যেমন ২২:০০ - ০৪:০০)" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><textarea name="summary" rows="3" required placeholder="রাত্রিকালীন সারসংক্ষেপ" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"></textarea><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">প্রতিবেদন জমা দিন</button></form><div class="space-y-3">${state.nightReports.map(r => `<div class="glass-card p-4 flex items-start justify-between gap-3"><div><div class="font-bold text-sky-300">শিফট: ${escapeHtml(r.shift)}</div><div class="text-sm text-slate-200 mt-1">${escapeHtml(r.summary)}</div><div class="text-[11px] text-slate-500 mt-1.5">${escapeHtml(r.reportedBy)} • ${escapeHtml(r.createdAt)}</div></div>${renderAdminDeleteBtn('data-del-report', r.id, 'ডিলিট')}</div>`).join('')}</div></div>`;
+          return `<div class="space-y-4"><form id="addReportForm" class="glass-card p-4 space-y-3 no-print"><select name="shift" required class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white">${ALL_SHIFT_OPTIONS.map(opt => `<option value="${escapeHtml(opt.value)}">${escapeHtml(opt.label)}</option>`).join('')}</select><textarea name="summary" rows="3" required placeholder="রাত্রিকালীন সারসংক্ষেপ" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"></textarea><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">প্রতিবেদন জমা দিন</button></form><div class="space-y-3">${state.nightReports.map(r => `<div class="glass-card p-4 flex items-start justify-between gap-3"><div><div class="font-bold text-sky-300">শিফট: ${escapeHtml(r.shift)}</div><div class="text-sm text-slate-200 mt-1">${escapeHtml(r.summary)}</div><div class="text-[11px] text-slate-500 mt-1.5">${escapeHtml(r.reportedBy)} • ${escapeHtml(r.createdAt)}</div></div>${renderAdminDeleteBtn('data-del-report', r.id, 'ডিলিট')}</div>`).join('')}</div></div>`;
         }
 
         if (tab === 'messages') {
-          return `<div class="glass-card p-4 space-y-4"><div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3"><div class="text-xs text-slate-400">মেসেজ, ছবি, ডিউটি লিস্ট, প্রতিবেদন ও সব আপডেটের ফোন নোটিফিকেশন ও বিপ চালু আছে</div><div class="flex flex-wrap items-center gap-2 no-print"><button type="button" id="enableSoundBtn" class="px-3 py-1.5 rounded-xl text-xs font-semibold ${soundEnabled ? 'bg-sky-700 hover:bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-300'}">${getSoundBadgeLabel()}</button><button type="button" id="enableNotifBtn" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white">${getNotifBadgeLabel()}</button></div></div><div id="messagesScrollBox" class="space-y-2.5 max-h-[55vh] overflow-y-auto scroll-thin pr-1">${state.messages.map(renderSingleMessageCard).join('')}</div><form id="sendMessageForm" class="space-y-2.5 no-print">${pendingMessagePhotoData ? `<div class="relative inline-block"><img src="${pendingMessagePhotoData}" alt="Preview" class="h-24 w-auto rounded-xl border border-sky-500/50" /><button type="button" id="clearMessagePhotoBtn" class="absolute -top-2 -right-2 bg-rose-600 text-white w-6 h-6 rounded-full text-xs font-bold">✕</button></div>` : ''}<div class="flex flex-wrap gap-2"><input name="text" placeholder="মেসেজ লিখুন..." class="flex-1 min-w-[180px] surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><label class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-sky-200 border border-slate-700 cursor-pointer">📷 ক্যামেরা<input id="msgCameraInput" type="file" accept="image/*" capture="environment" class="hidden" /></label><label class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-emerald-200 border border-slate-700 cursor-pointer">🖼️ গ্যালারি<input id="msgGalleryInput" type="file" accept="image/*" class="hidden" /></label><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-sm font-semibold">পাঠান</button></div></form></div>`;
+          const safePreview = sanitizeImgSrc(pendingMessagePhotoData);
+          return `<div class="glass-card p-4 space-y-4"><div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3"><div class="text-xs text-slate-400">মেসেজ, ছবি, ডিউটি লিস্ট, প্রতিবেদন ও সব আপডেটের ফোন নোটিফিকেশন ও বিপ চালু আছে</div><div class="flex flex-wrap items-center gap-2 no-print"><button type="button" id="enableSoundBtn" class="px-3 py-1.5 rounded-xl text-xs font-semibold ${soundEnabled ? 'bg-sky-700 hover:bg-sky-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-300'}">${getSoundBadgeLabel()}</button><button type="button" id="enableNotifBtn" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white">${getNotifBadgeLabel()}</button></div></div><div id="messagesScrollBox" class="space-y-2.5 max-h-[55vh] overflow-y-auto scroll-thin pr-1">${state.messages.map(renderSingleMessageCard).join('')}</div><form id="sendMessageForm" class="space-y-2.5 no-print">${safePreview ? `<div class="relative inline-block"><img src="${escapeHtml(safePreview)}" alt="Preview" class="h-24 w-auto rounded-xl border border-sky-500/50" /><button type="button" id="clearMessagePhotoBtn" class="absolute -top-2 -right-2 bg-rose-600 text-white w-6 h-6 rounded-full text-xs font-bold">✕</button></div>` : ''}<div class="flex flex-wrap gap-2"><input name="text" placeholder="মেসেজ লিখুন..." class="flex-1 min-w-[180px] surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><label class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-sky-200 border border-slate-700 cursor-pointer">📷 ক্যামেরা<input id="msgCameraInput" type="file" accept="image/*" capture="environment" class="hidden" /></label><label class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-emerald-200 border border-slate-700 cursor-pointer">🖼️ গ্যালারি<input id="msgGalleryInput" type="file" accept="image/*" class="hidden" /></label><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-sm font-semibold">পাঠান</button></div></form></div>`;
         }
 
         if (tab === 'attendance') {
           const dateKey = state.attendanceDate;
           const dayMap = state.attendance[dateKey] || {};
-          return `<div class="glass-card p-4 space-y-4"><div class="flex flex-wrap items-center justify-between gap-3 no-print"><input id="attendanceDateInput" type="date" value="${escapeHtml(dateKey)}" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><div class="flex flex-wrap items-center gap-2"><button type="button" data-whatsapp-attendance="${escapeHtml(dateKey)}" class="bg-emerald-700 hover:bg-emerald-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold">WhatsApp-এ পাঠান</button>${isAdmin ? `<button type="button" data-del-attendance-day="${escapeHtml(dateKey)}" class="bg-rose-950/80 hover:bg-rose-600 text-rose-200 hover:text-white border border-rose-500/40 px-3.5 py-2 rounded-xl text-xs font-semibold">পুরো দিনের হাজিরা ডিলিট</button>` : ''}<button type="button" data-print-title="হাজিরা ${dateKey}" class="print-btn bg-slate-700 hover:bg-slate-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold">প্রিন্ট</button></div></div><div class="space-y-2">${state.soldiers.map(s => { const status = dayMap[s.id] || 'উপস্থিত'; const hasRecorded = Object.prototype.hasOwnProperty.call(dayMap, s.id); return `<div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2"><div class="text-sm font-semibold text-white">${escapeHtml(s.rank)} ${escapeHtml(s.name)} <span class="text-xs text-slate-400">(${escapeHtml(s.armyNo || s.id)})</span>${status === 'ছুটি' && s.leaveFrom && s.leaveTo ? `<div class="text-[11px] font-normal text-amber-300 mt-0.5">${escapeHtml(formatLeaveBadge(s))}</div>` : ''}</div><div class="flex flex-wrap items-center gap-1.5 no-print">${['উপস্থিত', 'অনুপস্থিত', 'ছুটি'].map(st => `<button type="button" data-att-soldier="${escapeHtml(s.id)}" data-att-status="${st}" class="px-3 py-1 rounded-lg text-xs font-semibold ${status === st ? 'accent-btn' : 'bg-slate-800 text-slate-300'}">${st}</button>`).join('')}${isAdmin && hasRecorded ? `<button type="button" data-del-attendance-soldier="${escapeHtml(s.id)}" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-950/80 hover:bg-rose-600 text-rose-200 hover:text-white border border-rose-500/40">ডিলিট</button>` : ''}</div><span class="print-only text-xs">${escapeHtml(status)}${status === 'ছুটি' && s.leaveFrom && s.leaveTo ? ` (${escapeHtml(formatLeaveBadge(s))})` : ''}</span></div>`; }).join('')}</div></div>`;
+          return `<div class="glass-card p-4 space-y-4"><div class="flex flex-wrap items-center justify-between gap-3 no-print"><input id="attendanceDateInput" type="date" value="${escapeHtml(dateKey)}" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><div class="flex flex-wrap items-center gap-2"><button type="button" data-whatsapp-attendance="${escapeHtml(dateKey)}" class="bg-emerald-700 hover:bg-emerald-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold">WhatsApp-এ পাঠান</button>${isAdmin ? `<button type="button" data-del-attendance-day="${escapeHtml(dateKey)}" class="bg-rose-950/80 hover:bg-rose-600 text-rose-200 hover:text-white border border-rose-500/40 px-3.5 py-2 rounded-xl text-xs font-semibold">পুরো দিনের হাজিরা ডিলিট</button>` : ''}<button type="button" data-print-title="হাজিরা ${dateKey}" class="print-btn bg-slate-700 hover:bg-slate-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold">প্রিন্ট</button></div></div><div class="space-y-2">${state.soldiers.map(s => { const status = computeEffectiveAttendanceStatus(s, dateKey); const hasRecorded = Object.prototype.hasOwnProperty.call(dayMap, s.id); const leaveState = getSoldierLeaveState(s, dateKey); return `<div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2"><div class="text-sm font-semibold text-white">${escapeHtml(s.rank)} ${escapeHtml(s.name)} <span class="text-xs text-slate-400">(${escapeHtml(s.armyNo || s.id)})</span><span class="ml-2 px-2 py-0.5 rounded-full text-[11px] font-semibold ${status === 'অন ডিউটি' ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/40' : status === 'ছুটি' ? 'bg-amber-950 text-amber-300 border border-amber-500/40' : status === 'অনুপস্থিত' ? 'bg-rose-950 text-rose-300 border border-rose-500/40' : 'bg-slate-800 text-slate-300 border border-slate-600'}">${escapeHtml(status)}</span>${leaveState.mode === 'on_leave' && s.leaveFrom && s.leaveTo ? `<div class="text-[11px] font-normal text-amber-300 mt-0.5">${escapeHtml(formatLeaveBadge(s))}</div>` : ''}</div><div class="flex flex-wrap items-center gap-1.5 no-print">${['অন ডিউটি', 'অফ ডিউটি', 'ছুটি', 'অনুপস্থিত'].map(st => `<button type="button" data-att-soldier="${escapeHtml(s.id)}" data-att-status="${st}" class="px-3 py-1 rounded-lg text-xs font-semibold ${status === st ? 'accent-btn' : 'bg-slate-800 text-slate-300'}">${st}</button>`).join('')}${isAdmin && hasRecorded ? `<button type="button" data-del-attendance-soldier="${escapeHtml(s.id)}" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-950/80 hover:bg-rose-600 text-rose-200 hover:text-white border border-rose-500/40">ডিলিট</button>` : ''}</div><span class="print-only text-xs">${escapeHtml(status)}${leaveState.mode === 'on_leave' && s.leaveFrom && s.leaveTo ? ` (${escapeHtml(formatLeaveBadge(s))})` : ''}</span></div>`; }).join('')}</div></div>`;
         }
 
         if (tab === 'requests') {
@@ -2029,7 +2318,7 @@
                   <h3 class="text-sm font-bold text-white">কমান্ড রোল পাসওয়ার্ড ও ছবি (সর্বোচ্চ ৫ MB)</h3>
                   <div class="grid md:grid-cols-3 gap-3">
                     ${['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].map(r => {
-                      const av = pendingCommandAvatars[r] || '';
+                      const av = sanitizeImgSrc(pendingCommandAvatars[r] || '');
                       return `
                         <div class="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5">
                           <div class="font-bold text-sky-300 text-sm">${r}</div>
@@ -2056,7 +2345,7 @@
                 <form id="adminAddSoldierForm" class="glass-card p-4 space-y-3">
                   <h3 class="text-sm font-bold text-white">নতুন সৈনিক যুক্ত করুন (আইডির ছবি সর্বোচ্চ ৫ MB)</h3>
                   <div class="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-slate-900/80 border border-slate-800">
-                    ${pendingNewSoldierPhotoData ? `<img src="${escapeHtml(pendingNewSoldierPhotoData)}" class="zoomable-img w-14 h-14 rounded-xl object-cover border border-emerald-500/40" />` : '<div class="w-14 h-14 rounded-xl bg-slate-800 flex items-center justify-center text-xl">👤</div>'}
+                    ${sanitizeImgSrc(pendingNewSoldierPhotoData) ? `<img src="${escapeHtml(sanitizeImgSrc(pendingNewSoldierPhotoData))}" class="zoomable-img w-14 h-14 rounded-xl object-cover border border-emerald-500/40" />` : '<div class="w-14 h-14 rounded-xl bg-slate-800 flex items-center justify-center text-xl">👤</div>'}
                     <div class="space-y-1">
                       <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold cursor-pointer">
                         📷 আইডির ছবি যুক্ত করুন (≤ 5 MB)
@@ -2088,7 +2377,7 @@
                   </div>
                   <div class="grid sm:grid-cols-3 gap-2.5">
                     ${['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].map(r => {
-                      const av = pendingCommandAvatars[r] || '';
+                      const av = sanitizeImgSrc(pendingCommandAvatars[r] || '');
                       return `
                         <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-xs space-y-2">
                           <div class="font-bold text-white">${r}</div>
@@ -2120,6 +2409,7 @@
       function render() {
         applyTheme();
         ensureValidTab();
+        syncScheduleStatusesInState();
         const app = document.getElementById('app');
         if (!app) return;
 
@@ -2238,7 +2528,7 @@
           const nextTab = tabBtn.getAttribute('data-tab');
           state.activeTab = nextTab; state.editingSoldierId = null; pendingEditSoldierPhotoData = null; writeActiveTabStorage(nextTab); clearTabUnread(nextTab); render(); return;
         }
-        if (target.closest('#themeToggleBtn')) { state.theme = state.theme === 'olive' ? 'slate' : 'olive'; saveLocalState(false); render(); return; }
+        if (target.closest('#themeToggleBtn')) { state.theme = state.theme === 'olive' ? 'slate' : 'olive'; saveLocalState(false); pushToCloud(false, ['theme']); render(); return; }
         if (target.closest('#logoutBtn')) { performAutoLogout('লগআউট সম্পন্ন হয়েছে'); return; }
         const homeCard = target.closest('[data-home-card]');
         if (homeCard) { const key = homeCard.getAttribute('data-home-card'); state.homeDetailCard = state.homeDetailCard === key ? null : key; render(); return; }
@@ -2259,19 +2549,19 @@
         if (editSoldierBtn) { state.editingSoldierId = editSoldierBtn.getAttribute('data-edit-soldier'); pendingEditSoldierPhotoData = null; render(); return; }
         if (target.closest('#cancelEditSoldier')) { state.editingSoldierId = null; pendingEditSoldierPhotoData = null; render(); return; }
         const delSoldierBtn = target.closest('[data-del-soldier]');
-        if (delSoldierBtn) { if (!requireAdminDelete('নামীয় তালিকা থেকে ডিলিট')) return; const id = delSoldierBtn.getAttribute('data-del-soldier'); mutateAndSync(() => { state.soldiers = state.soldiers.filter(s => s.id !== id); if (state.editingSoldierId === id) state.editingSoldierId = null; }, 'সৈনিক ডিলিট হয়েছে'); return; }
+        if (delSoldierBtn) { if (!requireAdminDelete('নামীয় তালিকা থেকে ডিলিট')) return; const id = delSoldierBtn.getAttribute('data-del-soldier'); mutateAndSync(() => { state.soldiers = state.soldiers.filter(s => s.id !== id); if (state.editingSoldierId === id) state.editingSoldierId = null; }, 'সৈনিক ডিলিট হয়েছে', ['soldiers']); return; }
         const delRpDuty = target.closest('[data-del-rp-duty]');
-        if (delRpDuty) { if (!requireAdminDelete('আরপি দায়িত্ব ও কর্তব্য ডিলিট')) return; const id = delRpDuty.getAttribute('data-del-rp-duty'); mutateAndSync(() => { state.rpDuties = state.rpDuties.filter(d => d.id !== id); }, 'দায়িত্ব ও কর্তব্য ডিলিট হয়েছে'); return; }
+        if (delRpDuty) { if (!requireAdminDelete('আরপি দায়িত্ব ও কর্তব্য ডিলিট')) return; const id = delRpDuty.getAttribute('data-del-rp-duty'); mutateAndSync(() => { state.rpDuties = state.rpDuties.filter(d => d.id !== id); }, 'দায়িত্ব ও কর্তব্য ডিলিট হয়েছে', ['rpDuties']); return; }
         const delDuty = target.closest('[data-del-duty]');
-        if (delDuty) { if (!requireAdminDelete('ডিউটি লিস্ট ডিলিট')) return; const id = delDuty.getAttribute('data-del-duty'); mutateAndSync(() => { state.dutyList = state.dutyList.filter(d => d.id !== id); }, 'ডিউটি ডিলিট হয়েছে'); return; }
+        if (delDuty) { if (!requireAdminDelete('ডিউটি লিস্ট ডিলিট')) return; const id = delDuty.getAttribute('data-del-duty'); mutateAndSync(() => { state.dutyList = state.dutyList.filter(d => d.id !== id); }, 'ডিউটি ডিলিট হয়েছে', ['dutyList', 'soldiers']); return; }
         const delOrder = target.closest('[data-del-order]');
-        if (delOrder) { if (!requireAdminDelete('আদেশ ডিলিট')) return; const id = delOrder.getAttribute('data-del-order'); mutateAndSync(() => { state.todaysOrders = state.todaysOrders.filter(o => o.id !== id); }, 'আদেশ ডিলিট হয়েছে'); return; }
+        if (delOrder) { if (!requireAdminDelete('আদেশ ডিলিট')) return; const id = delOrder.getAttribute('data-del-order'); mutateAndSync(() => { state.todaysOrders = state.todaysOrders.filter(o => o.id !== id); }, 'আদেশ ডিলিট হয়েছে', ['todaysOrders']); return; }
         const delReport = target.closest('[data-del-report]');
-        if (delReport) { if (!requireAdminDelete('রাত্রিকালীন প্রতিবেদন ডিলিট')) return; const id = delReport.getAttribute('data-del-report'); mutateAndSync(() => { state.nightReports = state.nightReports.filter(r => r.id !== id); }, 'প্রতিবেদন ডিলিট হয়েছে'); return; }
+        if (delReport) { if (!requireAdminDelete('রাত্রিকালীন প্রতিবেদন ডিলিট')) return; const id = delReport.getAttribute('data-del-report'); mutateAndSync(() => { state.nightReports = state.nightReports.filter(r => r.id !== id); }, 'প্রতিবেদন ডিলিট হয়েছে', ['nightReports']); return; }
         const delMessage = target.closest('[data-del-message]');
-        if (delMessage) { if (!requireAdminDelete('মেসেজ ডিলিট')) return; const id = delMessage.getAttribute('data-del-message'); mutateAndSync(() => { state.messages = state.messages.filter(m => m.id !== id); }, 'মেসেজ ডিলিট হয়েছে'); return; }
+        if (delMessage) { if (!requireAdminDelete('মেসেজ ডিলিট')) return; const id = delMessage.getAttribute('data-del-message'); mutateAndSync(() => { state.messages = state.messages.filter(m => m.id !== id); }, 'মেসেজ ডিলিট হয়েছে', ['messages']); return; }
         const delRequest = target.closest('[data-del-request]');
-        if (delRequest) { if (!requireAdminDelete('রিকোয়েস্ট ডিলিট')) return; const id = delRequest.getAttribute('data-del-request'); mutateAndSync(() => { state.requests = state.requests.filter(r => r.id !== id); }, 'রিকোয়েস্ট ডিলিট হয়েছে'); return; }
+        if (delRequest) { if (!requireAdminDelete('রিকোয়েস্ট ডিলিট')) return; const id = delRequest.getAttribute('data-del-request'); mutateAndSync(() => { state.requests = state.requests.filter(r => r.id !== id); }, 'রিকোয়েস্ট ডিলিট হয়েছে', ['requests']); return; }
 
         const reqActionBtn = target.closest('[data-req-action]');
         if (reqActionBtn) {
@@ -2279,20 +2569,28 @@
           if (!(role === 'অ্যাডমিন' || role === 'আরপি টু আইসি' || role === 'আরপি এনসিও')) return showToast('শুধুমাত্র কমান্ড বা অ্যাডমিন অনুমোদন করতে পারবেন।', 'error');
           const action = reqActionBtn.getAttribute('data-req-action');
           const reqId = reqActionBtn.getAttribute('data-req-id');
-          if (action === 'Rejected') { mutateAndSync(() => { state.requests = state.requests.filter(r => r.id !== reqId); }, 'রিকোয়েস্ট বাতিল হয়েছে'); return; }
+          if (action === 'Rejected') { mutateAndSync(() => { state.requests = state.requests.filter(r => r.id !== reqId); }, 'রিকোয়েস্ট বাতিল হয়েছে', ['requests']); return; }
           if (action === 'Approved') { approveRequestModalId = reqId; render(); return; }
         }
         if (target.closest('#closeApproveModalBtn') || target.closest('#cancelApproveModalBtn') || target.id === 'approveRequestModal') { approveRequestModalId = null; render(); return; }
         const delAttSoldier = target.closest('[data-del-attendance-soldier]');
-        if (delAttSoldier) { if (!requireAdminDelete('হাজিরা ডিলিট')) return; const sid = delAttSoldier.getAttribute('data-del-attendance-soldier'); const dk = state.attendanceDate; mutateAndSync(() => { if (state.attendance[dk]) { const copy = Object.assign({}, state.attendance[dk]); delete copy[sid]; state.attendance[dk] = copy; } }, 'সৈনিকের হাজিরা ডিলিট হয়েছে'); return; }
+        if (delAttSoldier) { if (!requireAdminDelete('হাজিরা ডিলিট')) return; const sid = delAttSoldier.getAttribute('data-del-attendance-soldier'); const dk = state.attendanceDate; mutateAndSync(() => { if (state.attendance[dk]) { const copy = Object.assign({}, state.attendance[dk]); delete copy[sid]; state.attendance[dk] = copy; } }, 'সৈনিকের হাজিরা ডিলিট হয়েছে', ['attendance']); return; }
         const delAttDay = target.closest('[data-del-attendance-day]');
-        if (delAttDay) { if (!requireAdminDelete('পুরো দিনের হাজিরা ডিলিট')) return; const dk = delAttDay.getAttribute('data-del-attendance-day'); mutateAndSync(() => { const copy = Object.assign({}, state.attendance); delete copy[dk]; state.attendance = copy; }, `${dk} তারিখের হাজিরা ডিলিট হয়েছে`); return; }
+        if (delAttDay) { if (!requireAdminDelete('পুরো দিনের হাজিরা ডিলিট')) return; const dk = delAttDay.getAttribute('data-del-attendance-day'); mutateAndSync(() => { const copy = Object.assign({}, state.attendance); delete copy[dk]; state.attendance = copy; }, `${dk} তারিখের হাজিরা ডিলিট হয়েছে`, ['attendance']); return; }
         const attBtn = target.closest('[data-att-soldier]');
         if (attBtn) {
           const sid = attBtn.getAttribute('data-att-soldier'); const st = attBtn.getAttribute('data-att-status'); const dk = state.attendanceDate;
           seenNotifKeys.add(`att-${dk}:${sid}:${st}`);
           if (st === 'ছুটি') leaveModalSoldierId = sid;
-          mutateAndSync(() => { state.attendance[dk] = Object.assign({}, state.attendance[dk], { [sid]: st }); if (st === 'ছুটি') { const s = state.soldiers.find(x => x.id === sid); if (s) s.status = 'ছুটিতে'; } }, 'হাজিরা আপডেট হয়েছে');
+          mutateAndSync(() => {
+            state.attendance[dk] = Object.assign({}, state.attendance[dk], { [sid]: st });
+            const s = state.soldiers.find(x => x.id === sid);
+            if (s) {
+              if (st === 'ছুটি') s.status = 'ছুটিতে';
+              else if (st === 'অন ডিউটি') s.status = 'অন ডিউটি';
+              else if (st === 'অফ ডিউটি') s.status = 'অফ ডিউটি';
+            }
+          }, 'হাজিরা আপডেট হয়েছে', ['attendance', 'soldiers']);
           return;
         }
         const openLeaveBtn = target.closest('[data-open-leave-modal]');
@@ -2301,7 +2599,7 @@
         const adminSubBtn = target.closest('[data-admin-sub]');
         if (adminSubBtn) { state.adminSubTab = adminSubBtn.getAttribute('data-admin-sub'); writeAdminSubStorage(state.adminSubTab); render(); return; }
         const delLoc = target.closest('[data-del-location]');
-        if (delLoc) { if (!requireAdminDelete('লোকেশন ডিলিট')) return; const loc = delLoc.getAttribute('data-del-location'); mutateAndSync(() => { state.settings.customDutyLocations = (state.settings.customDutyLocations || []).filter(x => x !== loc); }, 'লোকেশন মুছে ফেলা হয়েছে'); return; }
+        if (delLoc) { if (!requireAdminDelete('লোকেশন ডিলিট')) return; const loc = delLoc.getAttribute('data-del-location'); mutateAndSync(() => { state.settings.customDutyLocations = (state.settings.customDutyLocations || []).filter(x => x !== loc); }, 'লোকেশন মুছে ফেলা হয়েছে', ['settings']); return; }
         if (target.closest('#manualPushBtn')) pushToCloud(true);
         if (target.closest('#manualPullBtn')) pullFromCloud(true);
         if (target.closest('#exportJsonBtn')) { const blob = new Blob([JSON.stringify(sharedPayload(state), null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `37st-rp-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); URL.revokeObjectURL(url); }
@@ -2310,6 +2608,18 @@
       document.addEventListener('change', async (e) => {
         const target = e.target;
         if (target.type === 'file') isFilePickerOpen = false;
+        if (target.id === 'dutyTypeSelect') {
+          const nextType = DUTY_TYPE_SHIFT_MAP[target.value] ? target.value : 'আরপি';
+          state.selectedDutyType = nextType;
+          const shiftSel = document.getElementById('dutyShiftSelect');
+          if (shiftSel) {
+            const opts = getShiftOptionsForDutyType(nextType);
+            shiftSel.innerHTML = opts.map(opt => `<option value="${escapeHtml(opt.value)}">${escapeHtml(opt.label)}</option>`).join('');
+            shiftSel.value = opts[0]?.value || '';
+          }
+          saveLocalState(false);
+          return;
+        }
         if (target.id === 'loginRoleSelect') { const wrap = document.getElementById('rpSoldierPickerWrap'); if (wrap) wrap.classList.toggle('hidden', target.value !== 'আরপি'); }
         if (target.id === 'attendanceDateInput') { state.attendanceDate = target.value; render(); }
         if (target.id === 'reqLeaveFromInput' || target.id === 'reqLeaveToInput') {
@@ -2390,14 +2700,14 @@
           state.activeTab = 'home'; writeSessionStorage(state.session); writeActiveTabStorage('home'); saveLocalState(false); render(); showToast('সফলভাবে লগইন হয়েছে', 'success');
           return;
         }
-        if (form.id === 'addRpDutyForm') { const fd = new FormData(form); const id = 'RPD-' + Date.now(); seenNotifKeys.add('rpd-' + id); mutateAndSync(() => { state.rpDuties.unshift({ id, title: String(fd.get('title') || ''), description: String(fd.get('description') || ''), photoData: pendingDutyPhotoData, updatedBy: state.session?.name || 'অ্যাডমিন', updatedAt: nowBn() }); pendingDutyPhotoData = ''; }, 'প্রোটোকল যুক্ত হয়েছে'); return; }
+        if (form.id === 'addRpDutyForm') { const fd = new FormData(form); const id = 'RPD-' + Date.now(); seenNotifKeys.add('rpd-' + id); mutateAndSync(() => { state.rpDuties.unshift({ id, title: String(fd.get('title') || ''), description: String(fd.get('description') || ''), photoData: pendingDutyPhotoData, updatedBy: state.session?.name || 'অ্যাডমিন', updatedAt: nowBn() }); pendingDutyPhotoData = ''; }, 'প্রোটোকল যুক্ত হয়েছে', ['rpDuties']); return; }
         if (form.id === 'adminAddSoldierForm') {
           const fd = new FormData(form); const armyNo = String(fd.get('armyNo') || '').trim(); const rank = String(fd.get('rank') || '').trim(); const name = String(fd.get('name') || '').trim(); const pin = String(fd.get('pin') || '1234').trim();
           if (!armyNo || !rank || !name || !pin) return showToast('সব তথ্য পূরণ করুন', 'error');
           mutateAndSync(() => {
-            state.soldiers.push({ id: armyNo, armyNo, rank, name, batch: String(fd.get('batch') || '').trim(), phone: String(fd.get('phone') || '').trim(), whatsapp: String(fd.get('whatsapp') || '').trim(), pin, role: 'আরপি', status: 'অন ডিউটি', photoData: pendingNewSoldierPhotoData || '' });
+            state.soldiers.push({ id: armyNo, armyNo, rank, name, batch: String(fd.get('batch') || '').trim(), phone: String(fd.get('phone') || '').trim(), whatsapp: String(fd.get('whatsapp') || '').trim(), pin, role: 'আরপি', status: 'অফ ডিউটি', photoData: pendingNewSoldierPhotoData || '' });
             pendingNewSoldierPhotoData = '';
-          }, `নতুন সৈনিক যুক্ত হয়েছে: ${name}`);
+          }, `নতুন সৈনিক যুক্ত হয়েছে: ${name}`, ['soldiers']);
           form.reset(); return;
         }
         if (form.id === 'adminEditAllAccountsForm') {
@@ -2408,7 +2718,7 @@
               state.settings.passwords[r] = String(fd.get('cmd_pw_' + r) || state.settings.passwords[r]);
               state.settings.commandAvatars[r] = pendingCommandAvatars[r] || '';
             });
-          }, 'পাসওয়ার্ড ও ছবি সেভ ও সিঙ্ক হয়েছে');
+          }, 'পাসওয়ার্ড ও ছবি সেভ ও সিঙ্ক হয়েছে', ['settings']);
           return;
         }
         const editSoldierId = form.getAttribute('data-edit-soldier-form');
@@ -2420,31 +2730,53 @@
               s.armyNo = String(fd.get('armyNo') || ''); s.rank = String(fd.get('rank') || ''); s.name = String(fd.get('name') || '');
               s.batch = String(fd.get('batch') || '').trim(); s.role = String(fd.get('role') || 'আরপি');
               s.phone = String(fd.get('phone') || ''); s.whatsapp = String(fd.get('whatsapp') || '');
-              s.status = String(fd.get('status') || 'অন ডিউটি'); s.pin = String(fd.get('pin') || s.pin);
+              s.status = String(fd.get('status') || 'অফ ডিউটি'); s.pin = String(fd.get('pin') || s.pin);
               if (pendingEditSoldierPhotoData !== null) s.photoData = pendingEditSoldierPhotoData;
             }
             state.editingSoldierId = null; pendingEditSoldierPhotoData = null;
-          }, 'প্রোফাইল ও ছবি আপডেট হয়েছে');
+          }, 'প্রোফাইল ও ছবি আপডেট হয়েছে', ['soldiers']);
           return;
         }
-        if (form.id === 'addDutyForm') { const fd = new FormData(form); const sid = String(fd.get('soldierId') || ''); const s = state.soldiers.find(x => x.id === sid); const id = 'D-' + Date.now(); seenNotifKeys.add('duty-' + id); mutateAndSync(() => { state.dutyList.unshift({ id, soldierId: sid, soldierName: s ? `${s.rank} ${s.name}` : sid, location: String(fd.get('location') || ''), shift: String(fd.get('shift') || ''), status: 'Assigned' }); }, 'ডিউটি বরাদ্দ হয়েছে'); return; }
-        if (form.id === 'addOrderForm') { const fd = new FormData(form); const id = 'O-' + Date.now(); seenNotifKeys.add('ord-' + id); mutateAndSync(() => { state.todaysOrders.unshift({ id, title: String(fd.get('title') || ''), detail: String(fd.get('detail') || ''), issuedBy: state.session?.name || 'অ্যাডমিন', createdAt: nowBn() }); }, 'আদেশ জারি হয়েছে'); return; }
-        if (form.id === 'addReportForm') { const fd = new FormData(form); const id = 'NR-' + Date.now(); seenNotifKeys.add('rep-' + id); mutateAndSync(() => { state.nightReports.unshift({ id, shift: String(fd.get('shift') || ''), summary: String(fd.get('summary') || ''), reportedBy: state.session?.name || 'আরপি', createdAt: nowBn() }); }, 'প্রতিবেদন জমা হয়েছে'); return; }
+        if (form.id === 'addDutyForm') {
+          const fd = new FormData(form);
+          const sid = String(fd.get('soldierId') || '');
+          const s = state.soldiers.find(x => x.id === sid);
+          const id = 'D-' + Date.now();
+          seenNotifKeys.add('duty-' + id);
+          const dutyType = String(fd.get('dutyType') || state.selectedDutyType || 'আরপি');
+          const allowedShifts = getShiftOptionsForDutyType(dutyType);
+          const requestedShift = String(fd.get('shift') || '');
+          const shiftStr = allowedShifts.some(o => o.value === requestedShift) ? requestedShift : (allowedShifts[0]?.value || '০৬:০০ - ১২:০০');
+          state.selectedDutyType = dutyType;
+          mutateAndSync(() => {
+            state.dutyList.unshift({ id, soldierId: sid, soldierName: s ? `${s.rank} ${s.name}` : sid, dutyType, location: String(fd.get('location') || ''), shift: shiftStr, status: 'Assigned' });
+            const range = parseShiftRange(shiftStr);
+            const curMin = new Date().getHours() * 60 + new Date().getMinutes();
+            if (s && range && isWithinShiftAtMinutes(range, curMin) && getSoldierLeaveState(s, todayIso()).mode !== 'on_leave') {
+              s.status = 'অন ডিউটি';
+              const dk = todayIso();
+              state.attendance[dk] = Object.assign({}, state.attendance[dk], { [sid]: 'অন ডিউটি' });
+            }
+          }, `${dutyType} ডিউটি বরাদ্দ হয়েছে`, ['dutyList', 'soldiers', 'attendance']);
+          return;
+        }
+        if (form.id === 'addOrderForm') { const fd = new FormData(form); const id = 'O-' + Date.now(); seenNotifKeys.add('ord-' + id); mutateAndSync(() => { state.todaysOrders.unshift({ id, title: String(fd.get('title') || ''), detail: String(fd.get('detail') || ''), issuedBy: state.session?.name || 'অ্যাডমিন', createdAt: nowBn() }); }, 'আদেশ জারি হয়েছে', ['todaysOrders']); return; }
+        if (form.id === 'addReportForm') { const fd = new FormData(form); const id = 'NR-' + Date.now(); seenNotifKeys.add('rep-' + id); mutateAndSync(() => { state.nightReports.unshift({ id, shift: String(fd.get('shift') || '১৮:০০ - ২২:০০'), summary: String(fd.get('summary') || ''), reportedBy: state.session?.name || 'আরপি', createdAt: nowBn() }); }, 'প্রতিবেদন জমা হয়েছে', ['nightReports']); return; }
         if (form.id === 'sendMessageForm') {
           const fd = new FormData(form); const text = String(fd.get('text') || '').trim(); const photoData = pendingMessagePhotoData;
           if (!text && !photoData) return showToast('মেসেজ বা ছবি যুক্ত করুন', 'error');
           const msgId = 'M-' + Date.now(); seenNotifKeys.add('msg-' + msgId); pendingMessagePhotoData = '';
-          mutateAndSync(() => { state.messages.push({ id: msgId, sender: state.session?.name || 'অতিথি', role: state.session?.role || 'আরপি', text, photoData, createdAt: nowBn() }); }, 'মেসেজ পাঠানো হয়েছে');
+          mutateAndSync(() => { state.messages.push({ id: msgId, sender: state.session?.name || 'অতিথি', role: state.session?.role || 'আরপি', text, photoData, createdAt: nowBn() }); }, 'মেসেজ পাঠানো হয়েছে', ['messages']);
           form.reset(); return;
         }
         if (form.id === 'addRequestForm') {
           const fd = new FormData(form); const leaveFrom = String(fd.get('leaveFrom') || todayIso()); const leaveTo = String(fd.get('leaveTo') || leaveFrom); const leaveDays = calcLeaveDays(leaveFrom, leaveTo) || 1; const id = 'REQ-' + Date.now(); seenNotifKeys.add('req-' + id);
-          mutateAndSync(() => { state.requests.unshift({ id, soldierId: state.session?.id || 'GUEST', soldierName: state.session?.name || 'অতিথি', type: String(fd.get('type') || ''), reason: String(fd.get('reason') || ''), leaveFrom, leaveTo, leaveDays, status: 'Pending', createdAt: nowBn() }); }, 'রিকোয়েস্ট পাঠানো হয়েছে'); return;
+          mutateAndSync(() => { state.requests.unshift({ id, soldierId: state.session?.id || 'GUEST', soldierName: state.session?.name || 'অতিথি', type: String(fd.get('type') || ''), reason: String(fd.get('reason') || ''), leaveFrom, leaveTo, leaveDays, status: 'Pending', createdAt: nowBn() }); }, 'রিকোয়েস্ট পাঠানো হয়েছে', ['requests']); return;
         }
         if (form.id === 'approveRequestForm') {
           const reqId = form.getAttribute('data-approve-req-id'); const fd = new FormData(form); const leaveFrom = String(fd.get('leaveFrom') || ''); const leaveTo = String(fd.get('leaveTo') || ''); const leaveDays = calcLeaveDays(leaveFrom, leaveTo);
           if (leaveDays <= 0) return showToast('শেষ তারিখ অবশ্যই শুরুর তারিখের সমান বা পরের হতে হবে।', 'error');
-          mutateAndSync(() => { const req = state.requests.find(x => x.id === reqId); if (!req) return; req.status = 'অনুমোদিত'; req.leaveFrom = leaveFrom; req.leaveTo = leaveTo; req.leaveDays = leaveDays; req.approvedDays = leaveDays; const soldier = state.soldiers.find(s => s.id === req.soldierId); if (soldier) { soldier.status = 'ছুটিতে'; soldier.leaveFrom = leaveFrom; soldier.leaveTo = leaveTo; soldier.leaveDays = leaveDays; } approveRequestModalId = null; }, `ছুটি অনুমোদিত হয়েছে (${leaveDays} দিন)`); return;
+          mutateAndSync(() => { const req = state.requests.find(x => x.id === reqId); if (!req) return; req.status = 'অনুমোদিত'; req.leaveFrom = leaveFrom; req.leaveTo = leaveTo; req.leaveDays = leaveDays; req.approvedDays = leaveDays; const soldier = state.soldiers.find(s => s.id === req.soldierId); if (soldier) { soldier.leaveFrom = leaveFrom; soldier.leaveTo = leaveTo; soldier.leaveDays = leaveDays; soldier.status = computeEffectiveSoldierStatus(soldier, todayIso()); } approveRequestModalId = null; }, `ছুটি অনুমোদিত হয়েছে (${leaveDays} দিন)`, ['requests', 'soldiers']); return;
         }
         if (form.id === 'updatePasswordsForm') {
           const fd = new FormData(form);
@@ -2453,16 +2785,16 @@
               state.settings.passwords[r] = String(fd.get('pw_' + r) || state.settings.passwords[r]);
               state.settings.commandAvatars[r] = pendingCommandAvatars[r] || '';
             });
-          }, 'পাসওয়ার্ড ও ছবি আপডেট হয়েছে');
+          }, 'পাসওয়ার্ড ও ছবি আপডেট হয়েছে', ['settings']);
           return;
         }
-        if (form.id === 'addLocationForm') { const fd = new FormData(form); const loc = String(fd.get('location') || '').trim(); if (!loc) return; mutateAndSync(() => { state.settings.customDutyLocations = Array.from(new Set([...(state.settings.customDutyLocations || []), loc])); }, 'লোকেশন যুক্ত হয়েছে'); return; }
+        if (form.id === 'addLocationForm') { const fd = new FormData(form); const loc = String(fd.get('location') || '').trim(); if (!loc) return; mutateAndSync(() => { state.settings.customDutyLocations = Array.from(new Set([...(state.settings.customDutyLocations || []), loc])); }, 'লোকেশন যুক্ত হয়েছে', ['settings']); return; }
         if (form.id === 'leaveDetailsForm') {
           const sid = form.getAttribute('data-leave-soldier-id'); const fd = new FormData(form); const leaveFrom = String(fd.get('leaveFrom') || ''); const leaveTo = String(fd.get('leaveTo') || ''); const leaveDays = calcLeaveDays(leaveFrom, leaveTo);
           if (leaveDays <= 0) return showToast('শেষ তারিখ সঠিক নয়।', 'error');
-          mutateAndSync(() => { const s = state.soldiers.find(x => x.id === sid); if (s) { s.status = 'ছুটিতে'; s.leaveFrom = leaveFrom; s.leaveTo = leaveTo; s.leaveDays = leaveDays; } leaveModalSoldierId = null; }, 'ছুটি সংরক্ষিত হয়েছে'); return;
+          mutateAndSync(() => { const s = state.soldiers.find(x => x.id === sid); if (s) { s.leaveFrom = leaveFrom; s.leaveTo = leaveTo; s.leaveDays = leaveDays; s.status = computeEffectiveSoldierStatus(s, todayIso()); } leaveModalSoldierId = null; }, 'ছুটি সংরক্ষিত হয়েছে', ['soldiers']); return;
         }
-        if (form.id === 'portalSettingsForm') { const fd = new FormData(form); mutateAndSync(() => { state.settings.portalTitle = String(fd.get('portalTitle') || state.settings.portalTitle); state.settings.unitSubtitle = String(fd.get('unitSubtitle') || state.settings.unitSubtitle); }, 'সেটিংস সংরক্ষিত হয়েছে'); }
+        if (form.id === 'portalSettingsForm') { const fd = new FormData(form); mutateAndSync(() => { state.settings.portalTitle = String(fd.get('portalTitle') || state.settings.portalTitle); state.settings.unitSubtitle = String(fd.get('unitSubtitle') || state.settings.unitSubtitle); }, 'সেটিংস সংরক্ষিত হয়েছে', ['settings']); }
       });
 
       window.addEventListener('beforeunload', () => { isUnloadingPage = true; clearAutoLogoutTimer(); writeNavScroll(readNavScroll()); if (state.session) writeSessionStorage(state.session); writeActiveTabStorage(state.activeTab); writeAdminSubStorage(state.adminSubTab); });
@@ -2473,7 +2805,7 @@
           clearAutoLogoutTimer();
           autoLogoutTimer = setTimeout(() => { if (document.hidden && !isFilePickerOpen && !isUnloadingPage && !activeCall) performAutoLogout('অটো লগআউট হয়েছে'); }, AUTO_LOGOUT_DELAY_MS);
         } else {
-          isUnloadingPage = false; clearAutoLogoutTimer(); pullFromCloud(false); pollCalls();
+          isUnloadingPage = false; clearAutoLogoutTimer(); syncScheduleStatusesInState(); pullFromCloud(false); pollCalls();
         }
       });
 
@@ -2486,6 +2818,7 @@
             const localTab = state.activeTab || readActiveTabStorage();
             const localAdminSub = state.adminSubTab || readAdminSubStorage();
             state = Object.assign(createDefaultState(), data.payload, { roomId: LOCKED_ROOM_ID, session: localSession, activeTab: localTab, adminSubTab: localAdminSub });
+            syncScheduleStatusesInState();
             pendingCommandAvatars = Object.assign({ 'অ্যাডমিন': '', 'আরপি টু আইসি': '', 'আরপি এনসিও': '' }, state.settings?.commandAvatars || {});
             const diff = scanIncomingFeedUpdates(prevSnapshot, state);
             if (state.activeTab === 'messages' && !isModalOrLoginActive() && diff.onlyNewMessages && appendNewMessagesOnly()) patchHeaderAndBadgesOnly();
@@ -2500,6 +2833,12 @@
       render();
       pullFromCloud(false);
       pollCalls();
+      setInterval(() => {
+        const changed = syncScheduleStatusesInState();
+        if (changed && !isUserTypingOrFocused() && !isModalOrLoginActive()) {
+          render();
+        }
+      }, 30000);
       setInterval(() => pullFromCloud(false), CLOUD_SYNC_INTERVAL_MS);
       setInterval(() => pollCalls(), CALL_POLL_INTERVAL_MS);
     })();
