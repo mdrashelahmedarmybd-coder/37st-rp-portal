@@ -102,6 +102,7 @@
       const FIREBASE_DB_BASE_URL = 'https://st-rp-sec-373ad-default-rtdb.firebaseio.com';
       const CLOUD_SYNC_INTERVAL_MS = 4000;
       const STORAGE_KEY = 'rp_37_st_battalion_portal_v4';
+      const SESSION_STORAGE_KEY = 'rp_37_st_battalion_session_v4';
       const CHANNEL_NAME = 'rp_37_st_battalion_sync_v4';
       const LOCKED_ROOM_ID = '37st-rp-main';
 
@@ -226,20 +227,43 @@
         return `${s.leaveFrom} থেকে ${s.leaveTo} পর্যন্ত (${days} দিন)`;
       }
 
+      function readSessionStorage() {
+        try {
+          const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          return parsed && parsed.role ? parsed : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function writeSessionStorage(session) {
+        try {
+          if (session) {
+            sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+          } else {
+            sessionStorage.removeItem(SESSION_STORAGE_KEY);
+          }
+        } catch {}
+      }
+
       function loadLocalState() {
         try {
           const raw = localStorage.getItem(STORAGE_KEY);
-          if (!raw) return createDefaultState();
-          const parsed = JSON.parse(raw);
           const def = createDefaultState();
+          const savedSession = readSessionStorage();
+          if (!raw) return Object.assign(def, { session: savedSession });
+          const parsed = JSON.parse(raw);
           return Object.assign(def, parsed, {
             roomId: LOCKED_ROOM_ID,
+            session: savedSession,
             settings: Object.assign(def.settings, parsed.settings || {}, {
               passwords: Object.assign(def.settings.passwords, parsed.settings?.passwords || {})
             })
           });
         } catch {
-          return createDefaultState();
+          return Object.assign(createDefaultState(), { session: readSessionStorage() });
         }
       }
 
@@ -249,7 +273,20 @@
       let isSyncing = false;
       let pendingDutyPhotoData = '';
       let leaveModalSoldierId = null;
+      let isFilePickerOpen = false;
       const channel = 'BroadcastChannel' in window ? new BroadcastChannel(CHANNEL_NAME) : null;
+
+      function performAutoLogout(reason = 'পোর্টাল থেকে বের হয়ে যাওয়ায় অটো লগআউট হয়েছে') {
+        if (!state.session) return;
+        state.session = null;
+        state.activeTab = 'home';
+        state.editingSoldierId = null;
+        leaveModalSoldierId = null;
+        writeSessionStorage(null);
+        saveLocalState(false);
+        render();
+        showToast(reason, 'info');
+      }
 
       function isAdminUser() {
         return state.session?.role === 'অ্যাডমিন';
@@ -290,13 +327,14 @@
       function saveLocalState(broadcast = true) {
         enforceLockedRoom();
         try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          const { session, ...persistable } = state;
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(persistable));
         } catch (err) {
           console.warn('localStorage save failed:', err);
         }
         if (broadcast && channel) {
           try {
-            channel.postMessage({ type: 'state_update', roomId: LOCKED_ROOM_ID, updatedAt: state.updatedAt, payload: state });
+            channel.postMessage({ type: 'state_update', roomId: LOCKED_ROOM_ID, updatedAt: state.updatedAt, payload: sharedPayload(state) });
           } catch {}
         }
       }
@@ -882,10 +920,14 @@
 
       document.addEventListener('click', (e) => {
         const target = e.target;
+        if (target.closest('label[for]') || target.closest('input[type="file"]')) {
+          isFilePickerOpen = true;
+          setTimeout(() => { isFilePickerOpen = false; }, 15000);
+        }
         const tabBtn = target.closest('[data-tab]');
         if (tabBtn) { state.activeTab = tabBtn.getAttribute('data-tab'); state.editingSoldierId = null; render(); return; }
         if (target.closest('#themeToggleBtn')) { state.theme = state.theme === 'olive' ? 'slate' : 'olive'; saveLocalState(false); render(); return; }
-        if (target.closest('#logoutBtn')) { state.session = null; state.activeTab = 'home'; saveLocalState(false); render(); showToast('লগআউট সম্পন্ন হয়েছে', 'info'); return; }
+        if (target.closest('#logoutBtn')) { performAutoLogout('লগআউট সম্পন্ন হয়েছে'); return; }
         const homeCard = target.closest('[data-home-card]');
         if (homeCard) { const key = homeCard.getAttribute('data-home-card'); state.homeDetailCard = state.homeDetailCard === key ? null : key; render(); return; }
         if (target.closest('[data-close-home-detail]')) { state.homeDetailCard = null; render(); return; }
@@ -932,6 +974,7 @@
 
       document.addEventListener('change', (e) => {
         const target = e.target;
+        if (target.type === 'file') isFilePickerOpen = false;
         if (target.id === 'loginRoleSelect') { const wrap = document.getElementById('rpSoldierPickerWrap'); if (wrap) wrap.classList.toggle('hidden', target.value !== 'আরপি'); }
         if (target.id === 'attendanceDateInput') { state.attendanceDate = target.value; render(); }
         if (target.id === 'leaveFromInput' || target.id === 'leaveToInput') { const f = document.getElementById('leaveFromInput')?.value; const t = document.getElementById('leaveToInput')?.value; const p = document.getElementById('leaveDaysPreview'); if (p) p.textContent = `মোট ছুটি: ${calcLeaveDays(f, t)} দিন`; }
@@ -973,6 +1016,7 @@
             state.session = { id: role, name: role, role };
           }
           state.activeTab = 'home';
+          writeSessionStorage(state.session);
           saveLocalState(false);
           render();
           showToast('সফলভাবে লগইন হয়েছে', 'success');
@@ -1034,6 +1078,17 @@
           return;
         }
         if (form.id === 'portalSettingsForm') { const fd = new FormData(form); mutateAndSync(() => { state.settings.portalTitle = String(fd.get('portalTitle') || state.settings.portalTitle); state.settings.unitSubtitle = String(fd.get('unitSubtitle') || state.settings.unitSubtitle); }, 'সেটিংস সংরক্ষিত হয়েছে'); }
+      });
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden && !isFilePickerOpen) {
+          performAutoLogout('অ্যাপ বা পোর্টাল থেকে বের হয়ে যাওয়ায় অটো লগআউট হয়েছে');
+        }
+      });
+
+      window.addEventListener('pagehide', () => {
+        writeSessionStorage(null);
+        state.session = null;
       });
 
       if (channel) {
