@@ -141,6 +141,8 @@
       const LOCKED_ROOM_ID = '37st-rp-main';
       const AUTO_LOGOUT_DELAY_MS = 5 * 60 * 1000;
 
+      const ROLL_CALL_TYPES = ['সকালের ডাক', 'দুপুরের ডাক', 'সন্ধ্যার ডাক', 'রাতের ডাক'];
+
       const DUTY_TYPE_SHIFT_MAP = {
         'আরপি': [
           { value: '০৬:০০ - ১২:০০', label: 'সকাল ৬টা - দুপুর ১২টা (০৬:০০ - ১২:০০)' },
@@ -163,13 +165,6 @@
 
       const DUTY_TYPE_OPTIONS = Object.keys(DUTY_TYPE_SHIFT_MAP);
 
-      const ALL_SHIFT_OPTIONS = [
-        { value: '০৬:০০ - ১২:০০', label: 'সকাল ৬টা - দুপুর ১২টা (০৬:০০ - ১২:০০)' },
-        { value: '১২:০০ - ১৮:০০', label: 'দুপুর ১২টা - সন্ধ্যা ৬টা (১২:০০ - ১৮:০০)' },
-        { value: '১৮:০০ - ২২:০০', label: 'সন্ধ্যা ৬টা - রাত ১০টা (১৮:০০ - ২২:০০)' },
-        { value: '২০:০০ - ২২:০০', label: 'রাতের খাবারের সময় (২০:০০ - ২২:০০)' }
-      ];
-
       function getShiftOptionsForDutyType(dutyType) {
         return DUTY_TYPE_SHIFT_MAP[dutyType] || DUTY_TYPE_SHIFT_MAP['আরপি'];
       }
@@ -177,7 +172,7 @@
       const SHARED_SUBPATHS = [
         'roomId', 'updatedAt', 'theme', 'settings', 'soldiers', 'rpDuties',
         'dutyList', 'todaysOrders', 'nightReports', 'messages', 'attendance',
-        'requests', 'syncLogs'
+        'rollCalls', 'requests', 'syncLogs'
       ];
 
       const COMMAND_ROLES = [
@@ -194,15 +189,16 @@
       };
 
       const ROLE_PERMISSIONS = {
-        'অ্যাডমিন': ['home', 'calls', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests', 'admin'],
-        'আরপি টু আইসি': ['home', 'calls', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests'],
-        'আরপি এনসিও': ['home', 'calls', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests'],
-        'আরপি': ['home', 'calls', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages']
+        'অ্যাডমিন': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests', 'admin'],
+        'আরপি টু আইসি': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests'],
+        'আরপি এনসিও': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests'],
+        'আরপি': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages']
       };
 
       const TAB_LABELS = {
         home: 'হোম',
         calls: 'কল করুন',
+        roll_call: 'ডাক',
         rp_duties: 'আরপি দায়িত্ব কর্তব্য',
         soldiers: 'নামীয় তালিকা',
         duties: 'ডিউটি লিস্ট',
@@ -380,6 +376,8 @@
           activeTab: 'home',
           adminSubTab: 'ids',
           attendanceDate: todayIso(),
+          rollCallDate: todayIso(),
+          rollCallType: 'সকালের ডাক',
           soldierSearch: '',
           callSearch: '',
           callDirectoryFilter: 'ALL',
@@ -409,12 +407,13 @@
             { id: 'O-1', title: 'সকালের ব্রিফিং', detail: '০৫:৪৫ ঘটিকায় প্যারেড গ্রাউন্ডে উপস্থিত থাকুন।', issuedBy: 'অ্যাডমিন', createdAt: nowBn() }
           ],
           nightReports: [
-            { id: 'NR-1', shift: '১৮:০০ - ২২:০০', summary: 'সকল পোস্ট স্বাভাবিক আছে, কোনো অনাকাঙ্ক্ষিত ঘটনা ঘটেনি।', reportedBy: 'আরপি এনসিও', createdAt: nowBn() }
+            { id: 'NR-1', summary: 'সকল পোস্ট স্বাভাবিক আছে, কোনো অনাকাঙ্ক্ষিত ঘটনা ঘটেনি।', reportedBy: 'আরপি এনসিও', createdAt: nowBn() }
           ],
           messages: [
             { id: 'M-1', sender: 'অ্যাডমিন', role: 'অ্যাডমিন', text: '37 ST Battalion RP Section পোর্টালে স্বাগতম।', photoData: '', createdAt: nowBn() }
           ],
           attendance: {},
+          rollCalls: {},
           requests: [
             { id: 'REQ-1', soldierId: 'RP-3703', soldierName: 'সৈনিক সালাম', type: 'জরুরি ছুটি', reason: 'পারিবারিক জরুরি কাজ', leaveFrom: '2026-12-20', leaveTo: '2026-12-25', leaveDays: 6, status: 'Pending', createdAt: nowBn() }
           ],
@@ -1060,7 +1059,7 @@
               for (const [key, item] of Object.entries(c.candidates)) {
                 if (item.from !== me && !handledSignals.has(key)) {
                   handledSignals.add(key);
-                  await pc.addIceCandidate(new RTCSessionDescription ? new RTCIceCandidate(item.candidate) : item.candidate).catch(() => {});
+                  await pc.addIceCandidate(new RTCIceCandidate(item.candidate)).catch(() => {});
                 }
               }
             }
@@ -1298,6 +1297,74 @@
         return `${full || s?.id || ''} (${s?.armyNo || s?.id || '-'})`.trim();
       }
 
+      function buildRollCallWhatsappSheet(dateKey, callType) {
+        const map = state.rollCalls?.[dateKey]?.[callType] || {};
+        const present = [];
+        const leave = [];
+        const absent = [];
+        const unmarked = [];
+
+        state.soldiers.forEach((s) => {
+          const val = map[s.id];
+          const label = formatSoldierLabel(s);
+          if (val === 'হাজির') present.push(`${present.length + 1}. ${label}`);
+          else if (val === 'ছুটিতে') leave.push(`${leave.length + 1}. ${label}`);
+          else if (val === 'অনুপস্থিত') absent.push(`${absent.length + 1}. ${label}`);
+          else unmarked.push(`${unmarked.length + 1}. ${label}`);
+        });
+
+        return [
+          `*${state.settings.portalTitle} — ${callType} (${dateKey})*`,
+          `মোট: ${state.soldiers.length} | হাজির: ${present.length} | ছুটিতে: ${leave.length} | অনুপস্থিত: ${absent.length} | বাকি: ${unmarked.length}`,
+          '',
+          `*✅ হাজির (${present.length}):*`,
+          ...(present.length ? present : ['নেই']),
+          '',
+          `*🏖️ ছুটিতে (${leave.length}):*`,
+          ...(leave.length ? leave : ['নেই']),
+          '',
+          `*❌ অনুপস্থিত (${absent.length}):*`,
+          ...(absent.length ? absent : ['নেই']),
+          ...(unmarked.length ? ['', `*⏳ বাকি (${unmarked.length}):*`, ...unmarked] : [])
+        ].join('\n');
+      }
+
+      function sendRollCallToWhatsapp(dateKey, callType) {
+        const text = buildRollCallWhatsappSheet(dateKey, callType);
+        copyTextFallback(text);
+        const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
+        try {
+          window.open(waUrl, '_blank', 'noopener,noreferrer');
+          showToast(`${callType} WhatsApp-এ শেয়ারের জন্য প্রস্তুত`, 'success');
+        } catch {
+          showToast('WhatsApp খোলা যায়নি, টেক্সট কপি করা হয়েছে', 'info');
+        }
+      }
+
+      function buildNightReportWhatsappText(report) {
+        return [
+          `*${state.settings.portalTitle} — রাত্রিকালীন প্রতিবেদন*`,
+          `প্রতিবেদক: ${report.reportedBy || 'আরপি'}`,
+          `তারিখ/সময়: ${report.createdAt || ''}`,
+          '',
+          report.summary || ''
+        ].join('\n');
+      }
+
+      function shareNightReportToWhatsapp(reportId) {
+        const report = (state.nightReports || []).find(r => r.id === reportId);
+        if (!report) return showToast('প্রতিবেদন পাওয়া যায়নি', 'error');
+        const text = buildNightReportWhatsappText(report);
+        copyTextFallback(text);
+        const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
+        try {
+          window.open(waUrl, '_blank', 'noopener,noreferrer');
+          showToast('রাত্রিকালীন প্রতিবেদন WhatsApp-এ শেয়ারের জন্য প্রস্তুত', 'success');
+        } catch {
+          showToast('WhatsApp খোলা যায়নি, টেক্সট কপি করা হয়েছে', 'info');
+        }
+      }
+
       function buildAttendanceWhatsappSheet(dateKey) {
         const onDutyList = [];
         const offDutyList = [];
@@ -1435,6 +1502,8 @@
             session: savedSession,
             activeTab: savedTab,
             adminSubTab: savedAdminSub,
+            rollCallDate: parsed.rollCallDate || todayIso(),
+            rollCallType: ROLL_CALL_TYPES.includes(parsed.rollCallType) ? parsed.rollCallType : 'সকালের ডাক',
             selectedDutyType: DUTY_TYPE_SHIFT_MAP[parsed.selectedDutyType] ? parsed.selectedDutyType : 'আরপি',
             settings: Object.assign(def.settings, parsed.settings || {}, {
               passwords: Object.assign(def.settings.passwords, parsed.settings?.passwords || {}),
@@ -1461,10 +1530,11 @@
             orders: Math.max(0, Number(parsed.orders) || 0),
             rp_duties: Math.max(0, Number(parsed.rp_duties) || 0),
             requests: Math.max(0, Number(parsed.requests) || 0),
-            attendance: Math.max(0, Number(parsed.attendance) || 0)
+            attendance: Math.max(0, Number(parsed.attendance) || 0),
+            roll_call: Math.max(0, Number(parsed.roll_call) || 0)
           };
         } catch {
-          return { messages: 0, duties: 0, reports: 0, orders: 0, rp_duties: 0, requests: 0, attendance: 0 };
+          return { messages: 0, duties: 0, reports: 0, orders: 0, rp_duties: 0, requests: 0, attendance: 0, roll_call: 0 };
         }
       }
 
@@ -1782,6 +1852,19 @@
         return keys;
       }
 
+      function buildRollCallKeys(rcObj) {
+        const keys = new Set();
+        const obj = rcObj && typeof rcObj === 'object' ? rcObj : {};
+        for (const [dateKey, callMap] of Object.entries(obj)) {
+          if (!callMap || typeof callMap !== 'object') continue;
+          for (const [callType, soldiersMap] of Object.entries(callMap)) {
+            if (!soldiersMap || typeof soldiersMap !== 'object') continue;
+            for (const [sid, status] of Object.entries(soldiersMap)) keys.add(`${dateKey}:${callType}:${sid}:${status}`);
+          }
+        }
+        return keys;
+      }
+
       function scanIncomingFeedUpdates(prevState, nextState) {
         const prevMsgs = Array.isArray(prevState?.messages) ? prevState.messages : [];
         const nextMsgs = Array.isArray(nextState?.messages) ? nextState.messages : [];
@@ -1797,6 +1880,8 @@
         const nextReqs = Array.isArray(nextState?.requests) ? nextState.requests : [];
         const prevAttKeys = buildAttendanceKeys(prevState?.attendance);
         const nextAttKeys = buildAttendanceKeys(nextState?.attendance);
+        const prevRcKeys = buildRollCallKeys(prevState?.rollCalls);
+        const nextRcKeys = buildRollCallKeys(nextState?.rollCalls);
 
         if (!hasInitializedFeeds) {
           nextMsgs.forEach(m => m?.id && seenNotifKeys.add('msg-' + m.id));
@@ -1806,6 +1891,7 @@
           nextRpDuties.forEach(p => p?.id && seenNotifKeys.add('rpd-' + p.id));
           nextReqs.forEach(req => req?.id && seenNotifKeys.add('req-' + req.id));
           nextAttKeys.forEach(k => seenNotifKeys.add('att-' + k));
+          nextRcKeys.forEach(k => seenNotifKeys.add('rc-' + k));
           hasInitializedFeeds = true;
           return { changed: false, onlyNewMessages: false };
         }
@@ -1828,7 +1914,7 @@
         const prevRepIds = new Set(prevReports.map(r => r?.id));
         for (const r of nextReports) {
           if (r?.id && !prevRepIds.has(r.id)) {
-            triggerPortalNotification({ key: 'rep-' + r.id, tab: 'reports', title: `রাত্রিকালীন প্রতিবেদন • ${r.reportedBy || 'আরপি'}`, body: `${r.shift || ''}: ${r.summary || ''}`, actorName: r.reportedBy });
+            triggerPortalNotification({ key: 'rep-' + r.id, tab: 'reports', title: `রাত্রিকালীন প্রতিবেদন • ${r.reportedBy || 'আরপি'}`, body: r.summary || '', actorName: r.reportedBy });
             changed = true; hasOtherChange = true;
           }
         }
@@ -1858,6 +1944,14 @@
             const [dateKey, sid, status] = k.split(':');
             const sol = (nextState?.soldiers || []).find(s => s.id === sid);
             triggerPortalNotification({ key: 'att-' + k, tab: 'attendance', title: `হাজিরা আপডেট (${dateKey})`, body: `${sol ? `${sol.rank} ${sol.name}` : sid} — ${status}`, actorName: '' });
+            changed = true; hasOtherChange = true;
+          }
+        }
+        for (const k of nextRcKeys) {
+          if (!prevRcKeys.has(k)) {
+            const [dateKey, callType, sid, status] = k.split(':');
+            const sol = (nextState?.soldiers || []).find(s => s.id === sid);
+            triggerPortalNotification({ key: 'rc-' + k, tab: 'roll_call', title: `${callType} (${dateKey})`, body: `${sol ? `${sol.rank} ${sol.name}` : sid} — ${status}`, actorName: '' });
             changed = true; hasOtherChange = true;
           }
         }
@@ -1908,7 +2002,7 @@
       }
 
       function sharedPayload(s) {
-        const { session, activeTab, adminSubTab, soldierSearch, callSearch, callDirectoryFilter, editingSoldierId, homeDetailCard, selectedDutyType, ...shared } = s;
+        const { session, activeTab, adminSubTab, soldierSearch, callSearch, callDirectoryFilter, rollCallDate, rollCallType, editingSoldierId, homeDetailCard, selectedDutyType, ...shared } = s;
         shared.roomId = LOCKED_ROOM_ID;
         return shared;
       }
@@ -1971,20 +2065,25 @@
               const localTheme = state.theme;
               const localCallFilter = state.callDirectoryFilter;
               const localCallSearch = state.callSearch;
+              const localRollDate = state.rollCallDate;
+              const localRollType = state.rollCallType;
               const localDutyType = state.selectedDutyType;
 
               const mergedMessages = remoteUpdated > localUpdated
                 ? (remote.messages || state.messages)
                 : mergeRemoteCollectionById(state.messages, remote.messages);
               const mergedAttendance = Object.assign({}, state.attendance || {}, remote.attendance || {});
+              const mergedRollCalls = Object.assign({}, state.rollCalls || {}, remote.rollCalls || {});
 
               state = Object.assign(createDefaultState(), state, remote, {
                 roomId: LOCKED_ROOM_ID, session: localSession, activeTab: localTab,
                 adminSubTab: localAdminSub, theme: remote.theme || localTheme,
                 callDirectoryFilter: localCallFilter, callSearch: localCallSearch,
+                rollCallDate: localRollDate, rollCallType: localRollType,
                 selectedDutyType: localDutyType, editingSoldierId: null,
                 messages: mergedMessages,
                 attendance: mergedAttendance,
+                rollCalls: mergedRollCalls,
                 updatedAt: Math.max(remoteUpdated, localUpdated),
                 settings: Object.assign(createDefaultState().settings, remote.settings || {}, {
                   passwords: Object.assign(createDefaultState().settings.passwords, remote.settings?.passwords || {}),
@@ -2164,6 +2263,7 @@
                   </div>
                 </div>
                 <div class="flex items-center gap-2">
+                  <button type="button" data-tab="roll_call" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold">📋 ডাক</button>
                   <button type="button" data-tab="calls" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">📞 কল করুন</button>
                   <button type="button" id="logoutBtn" class="bg-rose-600/85 hover:bg-rose-600 text-white px-4 py-2 rounded-xl text-xs font-semibold">লগআউট</button>
                 </div>
@@ -2177,13 +2277,67 @@
               ${renderHomeDetailPanel()}
               <div class="grid md:grid-cols-2 gap-4">
                 <div class="glass-card p-4 space-y-2.5"><h3 class="text-sm font-bold text-amber-300">সর্বশেষ আদেশ</h3>${state.todaysOrders.slice(0, 3).map(o => `<div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800"><div class="font-semibold text-sm text-white">${escapeHtml(o.title)}</div><div class="text-xs text-slate-300 mt-1">${escapeHtml(o.detail)}</div><div class="text-[11px] text-slate-500 mt-1">${escapeHtml(o.issuedBy)} • ${escapeHtml(o.createdAt)}</div></div>`).join('')}</div>
-                <div class="glass-card p-4 space-y-2.5"><h3 class="text-sm font-bold text-sky-300">সর্বশেষ রাত্রিকালীন প্রতিবেদন</h3>${state.nightReports.slice(0, 3).map(r => `<div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800"><div class="font-semibold text-sm text-white">শিফট: ${escapeHtml(r.shift)}</div><div class="text-xs text-slate-300 mt-1">${escapeHtml(r.summary)}</div><div class="text-[11px] text-slate-500 mt-1">${escapeHtml(r.reportedBy)} • ${escapeHtml(r.createdAt)}</div></div>`).join('')}</div>
+                <div class="glass-card p-4 space-y-2.5"><h3 class="text-sm font-bold text-sky-300">সর্বশেষ রাত্রিকালীন প্রতিবেদন</h3>${state.nightReports.slice(0, 3).map(r => `<div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800"><div class="text-xs text-slate-200">${escapeHtml(r.summary)}</div><div class="text-[11px] text-slate-500 mt-1.5">${escapeHtml(r.reportedBy)} • ${escapeHtml(r.createdAt)}</div></div>`).join('')}</div>
               </div>
             </div>
           `;
         }
 
         if (tab === 'calls') return renderCallTabContent();
+
+        if (tab === 'roll_call') {
+          const dateKey = state.rollCallDate || todayIso();
+          const callType = ROLL_CALL_TYPES.includes(state.rollCallType) ? state.rollCallType : 'সকালের ডাক';
+          const callMap = state.rollCalls?.[dateKey]?.[callType] || {};
+          const presentCount = state.soldiers.filter(s => callMap[s.id] === 'হাজির').length;
+          const leaveCount = state.soldiers.filter(s => callMap[s.id] === 'ছুটিতে').length;
+          const absentCount = state.soldiers.filter(s => callMap[s.id] === 'অনুপস্থিত').length;
+
+          return `
+            <div class="glass-card p-4 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-3 no-print">
+                <div class="flex flex-wrap items-center gap-2">
+                  <input id="rollCallDateInput" type="date" value="${escapeHtml(dateKey)}" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                  <div class="flex flex-wrap gap-1.5">
+                    ${ROLL_CALL_TYPES.map(ct => `<button type="button" data-roll-type="${escapeHtml(ct)}" class="px-3 py-2 rounded-xl text-xs font-semibold ${callType === ct ? 'accent-btn' : 'bg-slate-800 text-slate-300 hover:text-white'}">${escapeHtml(ct)}</button>`).join('')}
+                  </div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button type="button" id="markAllPresentRollBtn" class="bg-sky-700 hover:bg-sky-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold">সবাইকে হাজির করুন</button>
+                  <button type="button" id="whatsappRollCallBtn" class="bg-emerald-700 hover:bg-emerald-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold">WhatsApp-এ পাঠান</button>
+                  ${isAdmin ? `<button type="button" id="deleteRollCallBtn" class="bg-rose-950/80 hover:bg-rose-600 text-rose-200 hover:text-white border border-rose-500/40 px-3.5 py-2 rounded-xl text-xs font-semibold">ডাক ডিলিট</button>` : ''}
+                  <button type="button" data-print-title="${escapeHtml(callType)} ${escapeHtml(dateKey)}" class="print-btn bg-slate-700 hover:bg-slate-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold">প্রিন্ট</button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800"><span class="text-slate-400">মোট:</span> <strong class="text-white">${state.soldiers.length}</strong></div>
+                <div class="p-3 rounded-xl bg-emerald-950/50 border border-emerald-500/30"><span class="text-emerald-300">হাজির:</span> <strong class="text-white">${presentCount}</strong></div>
+                <div class="p-3 rounded-xl bg-amber-950/50 border border-amber-500/30"><span class="text-amber-300">ছুটিতে:</span> <strong class="text-white">${leaveCount}</strong></div>
+                <div class="p-3 rounded-xl bg-rose-950/50 border border-rose-500/30"><span class="text-rose-300">অনুপস্থিত:</span> <strong class="text-white">${absentCount}</strong></div>
+              </div>
+
+              <div class="space-y-2">
+                ${state.soldiers.map(s => {
+                  const status = callMap[s.id] || 'অচিহ্নিত';
+                  return `
+                    <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                      <div class="text-sm font-semibold text-white">
+                        ${escapeHtml(s.rank)} ${escapeHtml(s.name)}
+                        <span class="text-xs text-slate-400">(${escapeHtml(s.armyNo || s.id)})</span>
+                        <span class="ml-2 px-2 py-0.5 rounded-full text-[11px] font-semibold ${status === 'হাজির' ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/40' : status === 'ছুটিতে' ? 'bg-amber-950 text-amber-300 border border-amber-500/40' : status === 'অনুপস্থিত' ? 'bg-rose-950 text-rose-300 border border-rose-500/40' : 'bg-slate-800 text-slate-300 border border-slate-600'}">${escapeHtml(status)}</span>
+                      </div>
+                      <div class="flex flex-wrap items-center gap-1.5 no-print">
+                        ${['হাজির', 'ছুটিতে', 'অনুপস্থিত'].map(st => `<button type="button" data-roll-soldier="${escapeHtml(s.id)}" data-roll-status="${st}" class="px-3 py-1 rounded-lg text-xs font-semibold ${status === st ? 'accent-btn' : 'bg-slate-800 text-slate-300'}">${st}</button>`).join('')}
+                      </div>
+                      <span class="print-only text-xs">${escapeHtml(status)}</span>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          `;
+        }
 
         if (tab === 'rp_duties') {
           return `
@@ -2277,7 +2431,31 @@
         }
 
         if (tab === 'reports') {
-          return `<div class="space-y-4"><form id="addReportForm" class="glass-card p-4 space-y-3 no-print"><select name="shift" required class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white">${ALL_SHIFT_OPTIONS.map(opt => `<option value="${escapeHtml(opt.value)}">${escapeHtml(opt.label)}</option>`).join('')}</select><textarea name="summary" rows="3" required placeholder="রাত্রিকালীন সারসংক্ষেপ" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"></textarea><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">প্রতিবেদন জমা দিন</button></form><div class="space-y-3">${state.nightReports.map(r => `<div class="glass-card p-4 flex items-start justify-between gap-3"><div><div class="font-bold text-sky-300">শিফট: ${escapeHtml(r.shift)}</div><div class="text-sm text-slate-200 mt-1">${escapeHtml(r.summary)}</div><div class="text-[11px] text-slate-500 mt-1.5">${escapeHtml(r.reportedBy)} • ${escapeHtml(r.createdAt)}</div></div>${renderAdminDeleteBtn('data-del-report', r.id, 'ডিলিট')}</div>`).join('')}</div></div>`;
+          return `
+            <div class="space-y-4">
+              <form id="addReportForm" class="glass-card p-4 space-y-3 no-print">
+                <h3 class="text-sm font-bold text-sky-300">রাত্রিকালীন প্রতিবেদন লিখুন</h3>
+                <textarea name="summary" rows="4" required placeholder="রাত্রিকালীন প্রতিবেদন লিখুন..." class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"></textarea>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">প্রতিবেদন জমা দিন</button>
+                </div>
+              </form>
+              <div class="space-y-3">
+                ${state.nightReports.map(r => `
+                  <div class="glass-card p-4 flex items-start justify-between gap-3">
+                    <div class="space-y-1.5 min-w-0 flex-1">
+                      <p class="text-sm text-slate-100 whitespace-pre-line break-words">${escapeHtml(r.summary)}</p>
+                      <div class="text-[11px] text-slate-500">${escapeHtml(r.reportedBy)} • ${escapeHtml(r.createdAt)}</div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0 no-print">
+                      <button type="button" data-wa-report="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white">WhatsApp শেয়ার</button>
+                      ${renderAdminDeleteBtn('data-del-report', r.id, 'ডিলিট')}
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `;
         }
 
         if (tab === 'messages') {
@@ -2489,6 +2667,69 @@
         if (callBtn) { startAudioCall(callBtn.getAttribute('data-start-call')); return; }
         const filterBtn = target.closest('[data-call-filter]');
         if (filterBtn) { state.callDirectoryFilter = filterBtn.getAttribute('data-call-filter'); render(); return; }
+
+        const rollTypeBtn = target.closest('[data-roll-type]');
+        if (rollTypeBtn) {
+          const ct = rollTypeBtn.getAttribute('data-roll-type');
+          if (ROLL_CALL_TYPES.includes(ct)) { state.rollCallType = ct; saveLocalState(false); render(); }
+          return;
+        }
+        const rollSoldierBtn = target.closest('[data-roll-soldier]');
+        if (rollSoldierBtn) {
+          const sid = rollSoldierBtn.getAttribute('data-roll-soldier');
+          const st = rollSoldierBtn.getAttribute('data-roll-status');
+          const dk = state.rollCallDate || todayIso();
+          const ct = state.rollCallType || 'সকালের ডাক';
+          seenNotifKeys.add(`rc-${dk}:${ct}:${sid}:${st}`);
+          mutateAndSync(() => {
+            state.rollCalls = Object.assign({}, state.rollCalls);
+            const dayObj = Object.assign({}, state.rollCalls[dk]);
+            const callObj = Object.assign({}, dayObj[ct], { [sid]: st });
+            dayObj[ct] = callObj;
+            state.rollCalls[dk] = dayObj;
+          }, `${ct} আপডেট হয়েছে`, ['rollCalls']);
+          return;
+        }
+        if (target.closest('#markAllPresentRollBtn')) {
+          const dk = state.rollCallDate || todayIso();
+          const ct = state.rollCallType || 'সকালের ডাক';
+          mutateAndSync(() => {
+            state.rollCalls = Object.assign({}, state.rollCalls);
+            const dayObj = Object.assign({}, state.rollCalls[dk]);
+            const callObj = Object.assign({}, dayObj[ct]);
+            state.soldiers.forEach(s => {
+              callObj[s.id] = 'হাজির';
+              seenNotifKeys.add(`rc-${dk}:${ct}:${s.id}:হাজির`);
+            });
+            dayObj[ct] = callObj;
+            state.rollCalls[dk] = dayObj;
+          }, `সকলকে ${ct}-এ হাজির করা হয়েছে`, ['rollCalls']);
+          return;
+        }
+        if (target.closest('#whatsappRollCallBtn')) {
+          sendRollCallToWhatsapp(state.rollCallDate || todayIso(), state.rollCallType || 'সকালের ডাক');
+          return;
+        }
+        if (target.closest('#deleteRollCallBtn')) {
+          if (!requireAdminDelete('ডাক ডিলিট')) return;
+          const dk = state.rollCallDate || todayIso();
+          const ct = state.rollCallType || 'সকালের ডাক';
+          mutateAndSync(() => {
+            if (state.rollCalls?.[dk]?.[ct]) {
+              const dayObj = Object.assign({}, state.rollCalls[dk]);
+              delete dayObj[ct];
+              state.rollCalls = Object.assign({}, state.rollCalls, { [dk]: dayObj });
+            }
+          }, `${ct} ডিলিট হয়েছে`, ['rollCalls']);
+          return;
+        }
+
+        const waReportBtn = target.closest('[data-wa-report]');
+        if (waReportBtn) {
+          shareNightReportToWhatsapp(waReportBtn.getAttribute('data-wa-report'));
+          return;
+        }
+
         if (target.closest('label[for]') || target.closest('input[type="file"]')) {
           isFilePickerOpen = true;
           setTimeout(() => { isFilePickerOpen = false; }, 15000);
@@ -2621,6 +2862,7 @@
         }
         if (target.id === 'loginRoleSelect') { const wrap = document.getElementById('rpSoldierPickerWrap'); if (wrap) wrap.classList.toggle('hidden', target.value !== 'আরপি'); }
         if (target.id === 'attendanceDateInput') { state.attendanceDate = target.value; render(); }
+        if (target.id === 'rollCallDateInput') { state.rollCallDate = target.value; saveLocalState(false); render(); }
         if (target.id === 'reqLeaveFromInput' || target.id === 'reqLeaveToInput') {
           const f = document.getElementById('reqLeaveFromInput')?.value; const t = document.getElementById('reqLeaveToInput')?.value;
           const p = document.getElementById('reqLeaveDaysPreview'); if (p) p.textContent = `মোট: ${calcLeaveDays(f, t) || 1} দিন`;
@@ -2765,7 +3007,18 @@
           return;
         }
         if (form.id === 'addOrderForm') { const fd = new FormData(form); const id = 'O-' + Date.now(); seenNotifKeys.add('ord-' + id); mutateAndSync(() => { state.todaysOrders.unshift({ id, title: String(fd.get('title') || ''), detail: String(fd.get('detail') || ''), issuedBy: state.session?.name || 'অ্যাডমিন', createdAt: nowBn() }); }, 'আদেশ জারি হয়েছে', ['todaysOrders']); return; }
-        if (form.id === 'addReportForm') { const fd = new FormData(form); const id = 'NR-' + Date.now(); seenNotifKeys.add('rep-' + id); mutateAndSync(() => { state.nightReports.unshift({ id, shift: String(fd.get('shift') || '১৮:০০ - ২২:০০'), summary: String(fd.get('summary') || ''), reportedBy: state.session?.name || 'আরপি', createdAt: nowBn() }); }, 'প্রতিবেদন জমা হয়েছে', ['nightReports']); return; }
+        if (form.id === 'addReportForm') {
+          const fd = new FormData(form);
+          const summary = String(fd.get('summary') || '').trim();
+          if (!summary) return showToast('প্রতিবেদন লিখুন', 'error');
+          const id = 'NR-' + Date.now();
+          seenNotifKeys.add('rep-' + id);
+          mutateAndSync(() => {
+            state.nightReports.unshift({ id, summary, reportedBy: state.session?.name || 'আরপি', createdAt: nowBn() });
+          }, 'প্রতিবেদন জমা হয়েছে', ['nightReports']);
+          form.reset();
+          return;
+        }
         if (form.id === 'sendMessageForm') {
           const fd = new FormData(form); const text = String(fd.get('text') || '').trim(); const photoData = pendingMessagePhotoData;
           if (!text && !photoData) return showToast('মেসেজ বা ছবি যুক্ত করুন', 'error');
