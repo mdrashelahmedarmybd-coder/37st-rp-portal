@@ -104,6 +104,8 @@
       const STORAGE_KEY = 'rp_37_st_battalion_portal_v4';
       const SESSION_STORAGE_KEY = 'rp_37_st_battalion_session_v4';
       const SESSION_BACKUP_KEY = 'rp_37_st_battalion_session_backup_v4';
+      const ACTIVE_TAB_KEY = 'rp_37_st_battalion_active_tab_v1';
+      const ADMIN_SUB_KEY = 'rp_37_st_battalion_admin_sub_v1';
       const NOTIF_PREF_KEY = 'rp_37_st_notif_enabled_v1';
       const UNREAD_COUNT_KEY = 'rp_37_st_unread_msg_count_v1';
       const CHANNEL_NAME = 'rp_37_st_battalion_sync_v4';
@@ -231,6 +233,39 @@
         return `${s.leaveFrom} থেকে ${s.leaveTo} পর্যন্ত (${days} দিন)`;
       }
 
+      function readActiveTabStorage() {
+        try {
+          const v = sessionStorage.getItem(ACTIVE_TAB_KEY) || localStorage.getItem(ACTIVE_TAB_KEY);
+          return v && TAB_LABELS[v] ? v : 'home';
+        } catch {
+          return 'home';
+        }
+      }
+
+      function writeActiveTabStorage(tab) {
+        try {
+          if (!tab || !TAB_LABELS[tab]) return;
+          sessionStorage.setItem(ACTIVE_TAB_KEY, tab);
+          localStorage.setItem(ACTIVE_TAB_KEY, tab);
+        } catch {}
+      }
+
+      function readAdminSubStorage() {
+        try {
+          return sessionStorage.getItem(ADMIN_SUB_KEY) || localStorage.getItem(ADMIN_SUB_KEY) || 'ids';
+        } catch {
+          return 'ids';
+        }
+      }
+
+      function writeAdminSubStorage(sub) {
+        try {
+          if (!sub) return;
+          sessionStorage.setItem(ADMIN_SUB_KEY, sub);
+          localStorage.setItem(ADMIN_SUB_KEY, sub);
+        } catch {}
+      }
+
       function readSessionStorage() {
         try {
           const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
@@ -269,17 +304,25 @@
           const raw = localStorage.getItem(STORAGE_KEY);
           const def = createDefaultState();
           const savedSession = readSessionStorage();
-          if (!raw) return Object.assign(def, { session: savedSession });
+          const savedTab = readActiveTabStorage();
+          const savedAdminSub = readAdminSubStorage();
+          if (!raw) return Object.assign(def, { session: savedSession, activeTab: savedTab, adminSubTab: savedAdminSub });
           const parsed = JSON.parse(raw);
           return Object.assign(def, parsed, {
             roomId: LOCKED_ROOM_ID,
             session: savedSession,
+            activeTab: savedTab,
+            adminSubTab: savedAdminSub,
             settings: Object.assign(def.settings, parsed.settings || {}, {
               passwords: Object.assign(def.settings.passwords, parsed.settings?.passwords || {})
             })
           });
         } catch {
-          return Object.assign(createDefaultState(), { session: readSessionStorage() });
+          return Object.assign(createDefaultState(), {
+            session: readSessionStorage(),
+            activeTab: readActiveTabStorage(),
+            adminSubTab: readAdminSubStorage()
+          });
         }
       }
 
@@ -399,6 +442,7 @@
           n.onclick = () => {
             window.focus();
             state.activeTab = 'messages';
+            writeActiveTabStorage('messages');
             setUnreadMessageCount(0);
             render();
             n.close();
@@ -440,6 +484,7 @@
         state.editingSoldierId = null;
         leaveModalSoldierId = null;
         writeSessionStorage(null);
+        writeActiveTabStorage('home');
         saveLocalState(false);
         render();
         showToast(reason, 'info');
@@ -544,13 +589,15 @@
             const prevMessages = state.messages;
             if ((remote.updatedAt || 0) > (state.updatedAt || 0)) {
               const localSession = state.session || readSessionStorage();
-              const localTab = state.activeTab;
+              const localTab = state.activeTab || readActiveTabStorage();
+              const localAdminSub = state.adminSubTab || readAdminSubStorage();
               const localTheme = state.theme;
               const def = createDefaultState();
               state = Object.assign(def, state, remote, {
                 roomId: LOCKED_ROOM_ID,
                 session: localSession,
                 activeTab: localTab,
+                adminSubTab: localAdminSub,
                 theme: remote.theme || localTheme,
                 editingSoldierId: null
               });
@@ -636,7 +683,10 @@
 
       function ensureValidTab() {
         if (!state.session) return;
-        if (!canAccessTab(state.activeTab)) state.activeTab = 'home';
+        if (!canAccessTab(state.activeTab)) {
+          state.activeTab = 'home';
+          writeActiveTabStorage('home');
+        }
       }
 
       function renderLoginCard() {
@@ -1031,7 +1081,64 @@
                   </div>
                 </form>
               ` : ''}
-              ${sub === 'all_accounts' ? `<div class="glass-card p-4 space-y-4"><div><h3 class="text-sm font-bold text-white">খোলা আইডির তালিকা ও পাসওয়ার্ড</h3><p class="text-xs text-slate-400 mt-0.5">মোট খোলা আইডি: <strong class="text-emerald-400">${totalAccounts} টি</strong> (কমান্ড রোল: ৩ টি, সৈনিক আইডি: ${state.soldiers.length} টি)</p></div><div class="grid sm:grid-cols-3 gap-2.5">${['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].map(r => `<div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-xs space-y-1"><div class="font-bold text-white">${r}</div><div class="text-slate-400">পাসওয়ার্ড: <span class="font-mono text-emerald-300 font-semibold">${escapeHtml(state.settings.passwords[r] || '-')}</span></div></div>`).join('')}</div><div class="overflow-x-auto scroll-thin"><table class="w-full text-left text-xs sm:text-sm border-collapse"><thead><tr class="border-b border-slate-700 text-slate-400"><th class="py-2 px-2">আইডি</th><th class="py-2 px-2">সেনা নং</th><th class="py-2 px-2">পদবি ও নাম</th><th class="py-2 px-2">রোল</th><th class="py-2 px-2">পাসওয়ার্ড / পিন</th></tr></thead><tbody>${state.soldiers.map(s => `<tr class="border-b border-slate-800/80"><td class="py-2 px-2 font-mono text-sky-300">${escapeHtml(s.id)}</td><td class="py-2 px-2 font-mono">${escapeHtml(s.armyNo || '-')}</td><td class="py-2 px-2 text-white font-semibold">${escapeHtml(s.rank)} ${escapeHtml(s.name)}</td><td class="py-2 px-2">${escapeHtml(s.role || 'আরপি')}</td><td class="py-2 px-2 font-mono text-emerald-300 font-semibold">${escapeHtml(s.pin || '-')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+              ${sub === 'all_accounts' ? `
+                <form id="adminEditAllAccountsForm" class="glass-card p-4 space-y-4">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 class="text-sm font-bold text-white">সকল আইডি ও পাসওয়ার্ড এডিট করুন</h3>
+                      <p class="text-xs text-slate-400 mt-0.5">মোট খোলা আইডি: <strong class="text-emerald-400">${totalAccounts} টি</strong> (কমান্ড রোল: ৩ টি, সৈনিক আইডি: ${state.soldiers.length} টি)</p>
+                    </div>
+                    <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-xl text-xs font-semibold">সব পরিবর্তন সেভ ও সিঙ্ক করুন</button>
+                  </div>
+                  <div class="grid sm:grid-cols-3 gap-2.5">
+                    ${['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].map(r => `
+                      <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-xs space-y-1.5">
+                        <div class="font-bold text-white">${r}</div>
+                        <label class="block text-slate-400">পাসওয়ার্ড</label>
+                        <input name="cmd_pw_${r}" value="${escapeHtml(state.settings.passwords[r] || '')}" required class="w-full surface-input border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-emerald-300" />
+                      </div>
+                    `).join('')}
+                  </div>
+                  <div class="overflow-x-auto scroll-thin">
+                    <table class="w-full text-left text-xs sm:text-sm border-collapse min-w-[760px]">
+                      <thead>
+                        <tr class="border-b border-slate-700 text-slate-400">
+                          <th class="py-2 px-2">আইডি</th>
+                          <th class="py-2 px-2">সেনা নং</th>
+                          <th class="py-2 px-2">পদবি ও নাম</th>
+                          <th class="py-2 px-2">রোল</th>
+                          <th class="py-2 px-2">পাসওয়ার্ড / পিন</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${state.soldiers.map((s, idx) => `
+                          <tr class="border-b border-slate-800/80">
+                            <td class="py-2 px-2">
+                              <input type="hidden" name="orig_id_${idx}" value="${escapeHtml(s.id)}" />
+                              <input name="id_${idx}" value="${escapeHtml(s.id)}" required class="w-32 surface-input border border-slate-700 rounded-lg px-2 py-1 font-mono text-sky-300 text-xs" />
+                            </td>
+                            <td class="py-2 px-2">
+                              <input name="army_${idx}" value="${escapeHtml(s.armyNo || '')}" required class="w-32 surface-input border border-slate-700 rounded-lg px-2 py-1 font-mono text-white text-xs" />
+                            </td>
+                            <td class="py-2 px-2 text-white font-semibold">${escapeHtml(s.rank)} ${escapeHtml(s.name)}</td>
+                            <td class="py-2 px-2">
+                              <select name="role_${idx}" class="surface-input border border-slate-700 rounded-lg px-2 py-1 text-white text-xs">
+                                ${['আরপি', 'আরপি এনসিও', 'আরপি টু আইসি', 'অ্যাডমিন'].map(r => `<option value="${r}" ${(s.role || 'আরপি') === r ? 'selected' : ''}>${r}</option>`).join('')}
+                              </select>
+                            </td>
+                            <td class="py-2 px-2">
+                              <input name="pin_${idx}" value="${escapeHtml(s.pin || '')}" required class="w-28 surface-input border border-slate-700 rounded-lg px-2 py-1 font-mono text-emerald-300 text-xs" />
+                            </td>
+                          </tr>
+                        `).join('')}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div class="flex justify-end">
+                    <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-xl text-xs font-semibold">সব পরিবর্তন সেভ ও সিঙ্ক করুন</button>
+                  </div>
+                </form>
+              ` : ''}
               ${sub === 'locations' ? `<div class="glass-card p-4 space-y-3"><form id="addLocationForm" class="flex gap-2"><input name="location" required placeholder="নতুন ডিউটি পোস্টের নাম" class="flex-1 surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">যুক্ত করুন</button></form><div class="flex flex-wrap gap-2">${(state.settings.customDutyLocations || []).map(loc => `<span class="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs flex items-center gap-2">${escapeHtml(loc)}<button type="button" data-del-location="${escapeHtml(loc)}" class="text-rose-400">✕</button></span>`).join('')}</div></div>` : ''}
               ${sub === 'settings' ? `<form id="portalSettingsForm" class="glass-card p-4 space-y-3"><input name="portalTitle" value="${escapeHtml(state.settings.portalTitle)}" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><input name="unitSubtitle" value="${escapeHtml(state.settings.unitSubtitle)}" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">সেটিংস সেভ করুন</button></form>` : ''}
               ${sub === 'sync' ? `<div class="glass-card p-4 space-y-4"><div class="flex flex-wrap gap-2"><button type="button" id="manualPushBtn" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">ক্লাউডে পুশ করুন</button><button type="button" id="manualPullBtn" class="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-xl text-xs font-semibold">ক্লাউড থেকে পুল করুন</button><button type="button" id="exportJsonBtn" class="bg-emerald-700 hover:bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-semibold">JSON এক্সপোর্ট</button><label class="bg-amber-700 hover:bg-amber-600 text-white px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">JSON ইমপোর্ট <input id="importJsonInput" type="file" accept="application/json" class="hidden" /></label></div><div class="text-xs text-slate-400">সর্বশেষ সিঙ্ক: ${escapeHtml(lastSyncTime)} • রুম: ${LOCKED_ROOM_ID}</div><div class="space-y-1 max-h-48 overflow-y-auto scroll-thin text-xs">${(state.syncLogs || []).map(l => `<div class="text-slate-300">[${escapeHtml(l.time)}] ${escapeHtml(l.msg)}</div>`).join('')}</div></div>` : ''}
@@ -1108,6 +1215,7 @@
         if (target.closest('#topNotifBarBtn')) {
           state.activeTab = 'messages';
           state.editingSoldierId = null;
+          writeActiveTabStorage('messages');
           setUnreadMessageCount(0);
           render();
           return;
@@ -1133,6 +1241,7 @@
           const nextTab = tabBtn.getAttribute('data-tab');
           state.activeTab = nextTab;
           state.editingSoldierId = null;
+          writeActiveTabStorage(nextTab);
           if (nextTab === 'messages') setUnreadMessageCount(0);
           render();
           return;
@@ -1175,7 +1284,7 @@
         if (openLeaveBtn) { leaveModalSoldierId = openLeaveBtn.getAttribute('data-open-leave-modal'); render(); return; }
         if (target.closest('#closeLeaveModalBtn') || target.closest('#cancelLeaveModalBtn') || target.id === 'leaveDetailsModal') { leaveModalSoldierId = null; render(); return; }
         const adminSubBtn = target.closest('[data-admin-sub]');
-        if (adminSubBtn) { state.adminSubTab = adminSubBtn.getAttribute('data-admin-sub'); render(); return; }
+        if (adminSubBtn) { state.adminSubTab = adminSubBtn.getAttribute('data-admin-sub'); writeAdminSubStorage(state.adminSubTab); render(); return; }
         const delLoc = target.closest('[data-del-location]');
         if (delLoc) { if (!requireAdminDelete('লোকেশন ডিলিট')) return; const loc = delLoc.getAttribute('data-del-location'); mutateAndSync(() => { state.settings.customDutyLocations = (state.settings.customDutyLocations || []).filter(x => x !== loc); }, 'লোকেশন মুছে ফেলা হয়েছে'); return; }
         if (target.closest('#manualPushBtn')) pushToCloud(true);
@@ -1245,6 +1354,7 @@
           }
           state.activeTab = 'home';
           writeSessionStorage(state.session);
+          writeActiveTabStorage('home');
           saveLocalState(false);
           render();
           showToast('সফলভাবে লগইন হয়েছে', 'success');
@@ -1289,6 +1399,75 @@
           form.reset();
           return;
         }
+        if (form.id === 'adminEditAllAccountsForm') {
+          if (!isAdminUser()) {
+            showToast('শুধুমাত্র অ্যাডমিন এই তথ্য এডিট করতে পারবেন।', 'error');
+            return;
+          }
+          const fd = new FormData(form);
+          const cmdPasswords = {};
+          for (const r of ['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও']) {
+            const pw = String(fd.get('cmd_pw_' + r) || '').trim();
+            if (!pw) {
+              showToast(`${r}-এর পাসওয়ার্ড ফাঁকা রাখা যাবে না।`, 'error');
+              return;
+            }
+            cmdPasswords[r] = pw;
+          }
+
+          const updates = [];
+          const seenIds = new Set();
+          const seenArmyNos = new Set();
+          for (let i = 0; i < state.soldiers.length; i++) {
+            const origId = String(fd.get(`orig_id_${i}`) || state.soldiers[i].id);
+            const nextId = String(fd.get(`id_${i}`) || '').trim();
+            const nextArmy = String(fd.get(`army_${i}`) || '').trim();
+            const nextRole = String(fd.get(`role_${i}`) || 'আরপি').trim();
+            const nextPin = String(fd.get(`pin_${i}`) || '').trim();
+            if (!nextId || !nextArmy || !nextPin) {
+              showToast('প্রতিটি সৈনিকের আইডি, সেনা নং ও পাসওয়ার্ড পূরণ করুন।', 'error');
+              return;
+            }
+            const idKey = nextId.toLowerCase();
+            const armyKey = nextArmy.toLowerCase();
+            if (seenIds.has(idKey)) {
+              showToast(`ডুপ্লিকেট আইডি পাওয়া গেছে: ${nextId}`, 'error');
+              return;
+            }
+            if (seenArmyNos.has(armyKey)) {
+              showToast(`ডুপ্লিকেট সেনা নং পাওয়া গেছে: ${nextArmy}`, 'error');
+              return;
+            }
+            seenIds.add(idKey);
+            seenArmyNos.add(armyKey);
+            updates.push({ origId, nextId, nextArmy, nextRole, nextPin });
+          }
+
+          mutateAndSync(() => {
+            state.settings.passwords = Object.assign({}, state.settings.passwords, cmdPasswords);
+            const idMap = new Map();
+            updates.forEach(u => {
+              const s = state.soldiers.find(x => x.id === u.origId);
+              if (!s) return;
+              s.id = u.nextId;
+              s.armyNo = u.nextArmy;
+              s.role = u.nextRole;
+              s.pin = u.nextPin;
+              idMap.set(u.origId, u.nextId);
+            });
+            state.dutyList.forEach(d => {
+              if (idMap.has(d.soldierId)) d.soldierId = idMap.get(d.soldierId);
+            });
+            state.requests.forEach(r => {
+              if (idMap.has(r.soldierId)) r.soldierId = idMap.get(r.soldierId);
+            });
+            if (state.session && state.session.role === 'আরপি' && idMap.has(state.session.id)) {
+              state.session.id = idMap.get(state.session.id);
+              writeSessionStorage(state.session);
+            }
+          }, 'সকল আইডি ও পাসওয়ার্ড সেভ ও সিঙ্ক হয়েছে');
+          return;
+        }
         const editSoldierId = form.getAttribute('data-edit-soldier-form');
         if (editSoldierId) { const fd = new FormData(form); mutateAndSync(() => { const s = state.soldiers.find(x => x.id === editSoldierId); if (s) { s.armyNo = String(fd.get('armyNo') || ''); s.rank = String(fd.get('rank') || ''); s.name = String(fd.get('name') || ''); s.batch = String(fd.get('batch') || '').trim(); s.role = String(fd.get('role') || 'আরপি'); s.phone = String(fd.get('phone') || ''); s.whatsapp = String(fd.get('whatsapp') || ''); s.status = String(fd.get('status') || 'অন ডিউটি'); s.pin = String(fd.get('pin') || s.pin); } state.editingSoldierId = null; }, 'প্রোফাইল আপডেট হয়েছে'); return; }
         if (form.id === 'addDutyForm') { const fd = new FormData(form); const sid = String(fd.get('soldierId') || ''); const s = state.soldiers.find(x => x.id === sid); mutateAndSync(() => { state.dutyList.unshift({ id: 'D-' + Date.now(), soldierId: sid, soldierName: s ? `${s.rank} ${s.name}` : sid, location: String(fd.get('location') || ''), shift: String(fd.get('shift') || ''), status: 'Assigned' }); }, 'ডিউটি বরাদ্দ হয়েছে'); return; }
@@ -1331,11 +1510,15 @@
         isUnloadingPage = true;
         clearAutoLogoutTimer();
         if (state.session) writeSessionStorage(state.session);
+        writeActiveTabStorage(state.activeTab);
+        writeAdminSubStorage(state.adminSubTab);
       });
 
       window.addEventListener('pagehide', (ev) => {
         clearAutoLogoutTimer();
         if (state.session) writeSessionStorage(state.session);
+        writeActiveTabStorage(state.activeTab);
+        writeAdminSubStorage(state.adminSubTab);
         if (!ev.persisted) isUnloadingPage = true;
       });
 
@@ -1384,8 +1567,9 @@
           if (data?.type === 'state_update' && data.roomId === LOCKED_ROOM_ID && (data.updatedAt || 0) > (state.updatedAt || 0)) {
             const prevMessages = state.messages;
             const localSession = state.session || readSessionStorage();
-            const localTab = state.activeTab;
-            state = Object.assign(createDefaultState(), data.payload, { roomId: LOCKED_ROOM_ID, session: localSession, activeTab: localTab });
+            const localTab = state.activeTab || readActiveTabStorage();
+            const localAdminSub = state.adminSubTab || readAdminSubStorage();
+            state = Object.assign(createDefaultState(), data.payload, { roomId: LOCKED_ROOM_ID, session: localSession, activeTab: localTab, adminSubTab: localAdminSub });
             scanIncomingMessages(prevMessages, state.messages);
             render();
           }
