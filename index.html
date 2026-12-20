@@ -179,9 +179,9 @@
           editingSoldierId: null,
           homeDetailCard: null,
           soldiers: [
-            { id: 'RP-3701', armyNo: 'BD-3701', name: 'সৈনিক করিম', rank: 'সৈনিক', batch: '১ম ব্যাচ', pin: '1111', phone: '01700000001', whatsapp: '01700000001', role: 'আরপি', status: 'অন ডিউটি' },
-            { id: 'RP-3702', armyNo: 'BD-3702', name: 'ল্যান্স কর্পোরাল রফিক', rank: 'ল্যান্স কর্পোরাল', batch: '২য় ব্যাচ', pin: '2222', phone: '01700000002', whatsapp: '01700000002', role: 'আরপি', status: 'অন ডিউটি' },
-            { id: 'RP-3703', armyNo: 'BD-3703', name: 'সৈনিক সালাম', rank: 'সৈনিক', batch: '৩য় ব্যাচ', pin: '3333', phone: '01700000003', whatsapp: '01700000003', role: 'আরপি', status: 'ছুটিতে', leaveFrom: '2026-12-20', leaveTo: '2026-12-25', leaveDays: 6 }
+            { id: 'RP-3701', armyNo: 'BD-3701', name: 'করিম', rank: 'সৈনিক', batch: '১ম ব্যাচ', pin: '1111', phone: '01700000001', whatsapp: '01700000001', role: 'আরপি', status: 'অন ডিউটি' },
+            { id: 'RP-3702', armyNo: 'BD-3702', name: 'রফিক', rank: 'ল্যান্স কর্পোরাল', batch: '২য় ব্যাচ', pin: '2222', phone: '01700000002', whatsapp: '01700000002', role: 'আরপি', status: 'অন ডিউটি' },
+            { id: 'RP-3703', armyNo: 'BD-3703', name: 'সালাম', rank: 'সৈনিক', batch: '৩য় ব্যাচ', pin: '3333', phone: '01700000003', whatsapp: '01700000003', role: 'আরপি', status: 'ছুটিতে', leaveFrom: '2026-12-20', leaveTo: '2026-12-25', leaveDays: 6 }
           ],
           rpDuties: [
             {
@@ -383,6 +383,61 @@
         if (status === 'Approved' || status === 'অনুমোদিত') return 'অনুমোদিত';
         if (status === 'Rejected' || status === 'বাতিল') return 'বাতিল';
         return 'Pending';
+      }
+
+      function formatSoldierLabel(s) {
+        const rank = String(s?.rank || '').trim();
+        const name = String(s?.name || '').trim();
+        const full = name.startsWith(rank) && rank ? name : `${rank} ${name}`.trim();
+        return `${full || s?.id || ''} (${s?.armyNo || s?.id || '-'})`.trim();
+      }
+
+      function buildAttendanceWhatsappSheet(dateKey) {
+        const dayMap = state.attendance[dateKey] || {};
+        const presentList = [];
+        const leaveList = [];
+        const absentList = [];
+
+        state.soldiers.forEach((s) => {
+          const status = dayMap[s.id] || 'উপস্থিত';
+          const label = formatSoldierLabel(s);
+          if (status === 'ছুটি') {
+            const leaveInfo = (s.leaveFrom && s.leaveTo)
+              ? `${s.leaveFrom} থেকে ${s.leaveTo} পর্যন্ত (${s.leaveDays || calcLeaveDays(s.leaveFrom, s.leaveTo) || 1} দিন)`
+              : 'তারিখ/দিন নির্ধারিত নয়';
+            leaveList.push(`${leaveList.length + 1}. ${label} — ${leaveInfo}`);
+          } else if (status === 'অনুপস্থিত') {
+            absentList.push(`${absentList.length + 1}. ${label}`);
+          } else {
+            presentList.push(`${presentList.length + 1}. ${label}`);
+          }
+        });
+
+        return [
+          `*${state.settings.portalTitle} — হাজিরা স্টেট (${dateKey})*`,
+          `মোট: ${state.soldiers.length} | উপস্থিত: ${presentList.length} | ছুটিতে: ${leaveList.length} | অনুপস্থিত: ${absentList.length}`,
+          '',
+          `*✅ উপস্থিত (${presentList.length}):*`,
+          ...(presentList.length ? presentList : ['নেই']),
+          '',
+          `*🏖️ ছুটিতে (${leaveList.length}):*`,
+          ...(leaveList.length ? leaveList : ['নেই']),
+          '',
+          `*❌ অনুপস্থিত (${absentList.length}):*`,
+          ...(absentList.length ? absentList : ['নেই'])
+        ].join('\n');
+      }
+
+      function sendAttendanceToWhatsapp(dateKey) {
+        const text = buildAttendanceWhatsappSheet(dateKey);
+        copyTextFallback(text);
+        const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
+        try {
+          window.open(waUrl, '_blank', 'noopener,noreferrer');
+          showToast('WhatsApp হাজিরা স্টেট প্রস্তুত হয়েছে', 'success');
+        } catch {
+          showToast('WhatsApp খোলা যায়নি, টেক্সট কপি করা হয়েছে', 'info');
+        }
       }
 
       function readActiveTabStorage() {
@@ -1192,7 +1247,7 @@
         ta.select();
         try {
           document.execCommand('copy');
-          showToast('নামীয় তালিকা শিট কপি হয়েছে', 'success');
+          showToast('তথ্য ক্লিপবোর্ডে কপি হয়েছে', 'success');
         } catch {
           showToast('কপি করা যায়নি', 'error');
         } finally {
@@ -1232,7 +1287,7 @@
               <div id="rpSoldierPickerWrap" class="hidden space-y-1.5">
                 <label class="block text-xs text-emerald-300">কোন সৈনিকের আইডিতে লগইন করতে চান?</label>
                 <select id="loginSoldierSelect" class="w-full surface-input border border-emerald-500/40 rounded-xl px-3 py-2.5 text-sm text-white">
-                  ${state.soldiers.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.armyNo || s.id)} — ${escapeHtml(s.name)}</option>`).join('')}
+                  ${state.soldiers.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.armyNo || s.id)} — ${escapeHtml(s.rank)} ${escapeHtml(s.name)}</option>`).join('')}
                 </select>
               </div>
               <div>
@@ -1539,7 +1594,8 @@
             <div class="glass-card p-4 space-y-4">
               <div class="flex flex-wrap items-center justify-between gap-3 no-print">
                 <input id="attendanceDateInput" type="date" value="${escapeHtml(dateKey)}" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <button type="button" data-whatsapp-attendance="${escapeHtml(dateKey)}" class="bg-emerald-700 hover:bg-emerald-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold">WhatsApp-এ পাঠান</button>
                   ${isAdmin ? `<button type="button" data-del-attendance-day="${escapeHtml(dateKey)}" class="bg-rose-950/80 hover:bg-rose-600 text-rose-200 hover:text-white border border-rose-500/40 px-3.5 py-2 rounded-xl text-xs font-semibold">পুরো দিনের হাজিরা ডিলিট</button>` : ''}
                   <button type="button" data-print-title="হাজিরা ${dateKey}" class="print-btn bg-slate-700 hover:bg-slate-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold">প্রিন্ট</button>
                 </div>
@@ -1928,6 +1984,12 @@
         const printBtn = target.closest('.print-btn');
         if (printBtn) { triggerPrintReport(printBtn.getAttribute('data-print-title') || 'রিপোর্ট'); return; }
         if (target.closest('#copyWhatsappSheetBtn')) { const q = (state.soldierSearch || '').trim().toLowerCase(); const list = state.soldiers.filter(s => !q || [s.id, s.armyNo, s.name, s.rank, s.batch, s.phone].some(v => String(v || '').toLowerCase().includes(q))); copyTextFallback(buildSoldiersWhatsappSheet(list)); return; }
+        const waAttBtn = target.closest('[data-whatsapp-attendance]');
+        if (waAttBtn) {
+          const dk = waAttBtn.getAttribute('data-whatsapp-attendance') || state.attendanceDate;
+          sendAttendanceToWhatsapp(dk);
+          return;
+        }
         const editSoldierBtn = target.closest('[data-edit-soldier]');
         if (editSoldierBtn) { state.editingSoldierId = editSoldierBtn.getAttribute('data-edit-soldier'); render(); return; }
         if (target.closest('#cancelEditSoldier')) { state.editingSoldierId = null; render(); return; }
