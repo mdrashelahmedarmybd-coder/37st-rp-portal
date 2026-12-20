@@ -289,7 +289,7 @@
         return false;
       }
 
-      // ---------------- Ringtone, Recording & WebRTC Call Engine ----------------
+      // ---------------- Ringtone, Speaker/Earpiece, Recording & WebRTC Call Engine ----------------
       function getRingtonePref() {
         try { return localStorage.getItem(RINGTONE_PREF_KEY) || 'samsung'; } catch { return 'samsung'; }
       }
@@ -389,6 +389,58 @@
       let recordedChunks = [];
       let isRecordingCall = false;
       let remoteStreamRef = null;
+      let speakerGainCtx = null;
+
+      async function applyAudioOutputRoute(useSpeaker) {
+        const audioEl = document.getElementById('remoteAudio');
+        if (!audioEl) return 'unknown';
+
+        if (typeof audioEl.setSinkId === 'function' && navigator.mediaDevices?.enumerateDevices) {
+          try {
+            const devices = await navigator.mediaDevices.enumerateDevices();
+            const outputs = devices.filter(d => d.kind === 'audiooutput');
+            const target = useSpeaker
+              ? outputs.find(d => /speaker|loud|hdmi|external/i.test(d.label)) || outputs.find(d => d.deviceId === 'default')
+              : outputs.find(d => /earpiece|receiver|handset|phone/i.test(d.label));
+            if (target?.deviceId) {
+              await audioEl.setSinkId(target.deviceId);
+              return useSpeaker ? 'speaker' : 'earpiece';
+            }
+          } catch {}
+        }
+
+        try {
+          if (remoteStreamRef) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!speakerGainCtx) {
+              speakerGainCtx = { ctx: new AudioCtx(), gain: null };
+              const src = speakerGainCtx.ctx.createMediaStreamSource(remoteStreamRef);
+              speakerGainCtx.gain = speakerGainCtx.ctx.createGain();
+              src.connect(speakerGainCtx.gain);
+              speakerGainCtx.gain.connect(speakerGainCtx.ctx.destination);
+            }
+            if (speakerGainCtx.ctx.state === 'suspended') await speakerGainCtx.ctx.resume().catch(() => {});
+            speakerGainCtx.gain.gain.value = useSpeaker ? 1.85 : 0.72;
+          }
+        } catch {}
+
+        audioEl.volume = useSpeaker ? 1.0 : 0.55;
+        return useSpeaker ? 'speaker' : 'earpiece';
+      }
+
+      async function toggleSpeakerMode() {
+        if (!activeCall) return;
+        activeCall.speakerOn = !activeCall.speakerOn;
+        const route = await applyAudioOutputRoute(activeCall.speakerOn);
+        if (route === 'speaker') {
+          activeCall.audioNotice = 'লাউডস্পিকার চালু আছে।';
+          showToast('লাউডস্পিকার চালু হয়েছে', 'success');
+        } else {
+          activeCall.audioNotice = 'কানে ধরে কথা বলার (ইয়ারপিস) মোড চালু আছে।';
+          showToast('ইয়ারপিস (কানে ধরে কথা বলার) মোড চালু হয়েছে', 'info');
+        }
+        renderCallOverlay();
+      }
 
       function getUserAvatar(userId) {
         if (!userId) return '';
@@ -538,7 +590,7 @@
 
           <div class="relative z-10 w-full max-w-md flex items-center justify-between text-xs text-slate-300">
             <span class="px-3 py-1 rounded-full bg-slate-900/90 border border-slate-700 text-sky-300 font-semibold">${escapeHtml(directionLabel)}</span>
-            ${isRecordingCall ? '<span class="px-3 py-1 rounded-full bg-rose-950 border border-rose-500/60 text-rose-300 font-bold animate-pulse">● রেকর্ডিং চলছে</span>' : '<span>37 ST RP Audio</span>'}
+            ${isRecordingCall ? '<span class="px-3 py-1 rounded-full bg-rose-950 border border-rose-500/60 text-rose-300 font-bold animate-pulse">● রেকর্ডিং চলছে</span>' : `<span>${activeCall.speakerOn ? '🔊 লাউডস্পিকার' : '👂 ইয়ারপিস'}</span>`}
           </div>
 
           <div class="relative z-10 flex flex-col items-center text-center space-y-5 my-auto">
@@ -569,17 +621,21 @@
                 </button>
               </div>
             ` : `
-              <div class="grid grid-cols-3 gap-3 w-full">
-                <button type="button" id="muteCallBtn" class="py-3.5 px-3 rounded-2xl ${activeCall.muted ? 'bg-amber-600 text-white' : 'bg-slate-900/90 hover:bg-slate-800 text-white border border-slate-700'} font-semibold text-sm flex flex-col items-center gap-1">
-                  <span>${activeCall.muted ? '🔇' : '🎙️'}</span>
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full">
+                <button type="button" id="speakerCallBtn" class="py-3.5 px-2.5 rounded-2xl ${activeCall.speakerOn ? 'bg-sky-600 text-white border border-sky-300' : 'bg-slate-900/90 hover:bg-slate-800 text-white border border-slate-700'} font-semibold text-xs flex flex-col items-center gap-1">
+                  <span class="text-lg">${activeCall.speakerOn ? '🔊' : '👂'}</span>
+                  <span>${activeCall.speakerOn ? 'লাউডস্পিকার' : 'কানে ধরুন'}</span>
+                </button>
+                <button type="button" id="muteCallBtn" class="py-3.5 px-2.5 rounded-2xl ${activeCall.muted ? 'bg-amber-600 text-white' : 'bg-slate-900/90 hover:bg-slate-800 text-white border border-slate-700'} font-semibold text-xs flex flex-col items-center gap-1">
+                  <span class="text-lg">${activeCall.muted ? '🔇' : '🎙️'}</span>
                   <span>${activeCall.muted ? 'Unmute' : 'মিউট'}</span>
                 </button>
-                <button type="button" id="recordCallBtn" class="py-3.5 px-3 rounded-2xl ${isRecordingCall ? 'bg-rose-700 text-white border border-rose-400' : 'bg-slate-900/90 hover:bg-slate-800 text-white border border-slate-700'} font-semibold text-sm flex flex-col items-center gap-1">
-                  <span>${isRecordingCall ? '⏹' : '⏺'}</span>
+                <button type="button" id="recordCallBtn" class="py-3.5 px-2.5 rounded-2xl ${isRecordingCall ? 'bg-rose-700 text-white border border-rose-400' : 'bg-slate-900/90 hover:bg-slate-800 text-white border border-slate-700'} font-semibold text-xs flex flex-col items-center gap-1">
+                  <span class="text-lg">${isRecordingCall ? '⏹' : '⏺'}</span>
                   <span>${isRecordingCall ? 'স্টপ' : 'রেকর্ড'}</span>
                 </button>
-                <button type="button" id="endCallBtn" class="py-3.5 px-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm flex flex-col items-center gap-1 shadow-xl">
-                  <span>📵</span>
+                <button type="button" id="endCallBtn" class="py-3.5 px-2.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex flex-col items-center gap-1 shadow-xl">
+                  <span class="text-lg">📵</span>
                   <span>কাটুন</span>
                 </button>
               </div>
@@ -589,6 +645,7 @@
         ensureCallTimer();
         document.getElementById('acceptCallBtn')?.addEventListener('click', acceptIncomingCall);
         document.getElementById('rejectCallBtn')?.addEventListener('click', () => endCall(true));
+        document.getElementById('speakerCallBtn')?.addEventListener('click', toggleSpeakerMode);
         document.getElementById('muteCallBtn')?.addEventListener('click', toggleMute);
         document.getElementById('recordCallBtn')?.addEventListener('click', toggleCallRecording);
         document.getElementById('endCallBtn')?.addEventListener('click', () => endCall(true));
@@ -612,6 +669,7 @@
             remoteStreamRef = e.streams[0];
             audioEl.srcObject = e.streams[0];
             audioEl.play().catch(() => {});
+            applyAudioOutputRoute(Boolean(activeCall?.speakerOn));
           }
         };
         connection.onicecandidate = async (e) => {
@@ -629,6 +687,7 @@
             stopRingTone();
             activeCall.status = 'connected';
             activeCall.connectedAt = activeCall.connectedAt || Date.now();
+            applyAudioOutputRoute(Boolean(activeCall.speakerOn));
             renderCallOverlay();
           }
         };
@@ -651,6 +710,7 @@
           direction: 'outgoing',
           status: 'calling',
           muted: false,
+          speakerOn: false,
           audioNotice: ''
         };
         startRingLoop();
@@ -715,6 +775,7 @@
           }
           activeCall.status = 'connected';
           activeCall.connectedAt = Date.now();
+          applyAudioOutputRoute(Boolean(activeCall.speakerOn));
           renderCallOverlay();
         } catch {
           activeCall.status = 'connected';
@@ -754,6 +815,7 @@
         if (callTimerInterval) { clearInterval(callTimerInterval); callTimerInterval = null; }
         if (pc) { try { pc.close(); } catch {} pc = null; }
         if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+        if (speakerGainCtx?.ctx) { speakerGainCtx.ctx.close().catch(() => {}); speakerGainCtx = null; }
         remoteStreamRef = null;
         const audioEl = document.getElementById('remoteAudio');
         if (audioEl) audioEl.srcObject = null;
@@ -762,7 +824,7 @@
         if (showMsg) showToast('কল শেষ হয়েছে।', 'info');
       }
 
-      async function pollCalls() {
+      async function pollCalls(forcedCallId = '') {
         const me = state.session?.id;
         if (!me) return;
         try {
@@ -773,11 +835,13 @@
           const entries = Object.values(calls).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
           if (!activeCall) {
-            const incoming = entries.find(c =>
-              c.calleeId === me &&
-              c.status === 'ringing' &&
-              (Date.now() - (c.createdAt || 0)) < 60000
-            );
+            const incoming = (forcedCallId && calls[forcedCallId] && calls[forcedCallId].status === 'ringing')
+              ? calls[forcedCallId]
+              : entries.find(c =>
+                  c.calleeId === me &&
+                  c.status === 'ringing' &&
+                  (Date.now() - (c.createdAt || 0)) < 60000
+                );
             if (incoming) {
               activeCall = {
                 callId: incoming.id,
@@ -787,6 +851,7 @@
                 direction: 'incoming',
                 status: 'ringing',
                 muted: false,
+                speakerOn: false,
                 audioNotice: ''
               };
               startRingLoop();
@@ -811,6 +876,7 @@
               }
               activeCall.status = 'connected';
               activeCall.connectedAt = Date.now();
+              applyAudioOutputRoute(Boolean(activeCall.speakerOn));
               renderCallOverlay();
             }
             if (c.candidates && pc && pc.remoteDescription) {
@@ -824,6 +890,25 @@
           }
         } catch {}
       }
+
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.addEventListener('message', (event) => {
+          if (event.data?.type === 'OPEN_CALL_FROM_PUSH') {
+            state.activeTab = 'calls';
+            writeActiveTabStorage('calls');
+            render();
+            pollCalls(event.data?.data?.callId || '');
+          }
+        });
+      }
+
+      window.addEventListener('DOMContentLoaded', () => {
+        try {
+          const urlParams = new URL(window.location.href).searchParams;
+          const incomingCallId = urlParams.get('incomingCallId');
+          if (incomingCallId) setTimeout(() => pollCalls(incomingCallId), 900);
+        } catch {}
+      });
 
       function renderCallTabContent() {
         const me = state.session?.id || '';
