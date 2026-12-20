@@ -124,6 +124,7 @@
       };
       const CLOUD_SYNC_INTERVAL_MS = 3000;
       const CALL_POLL_INTERVAL_MS = 2200;
+      const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
       const STORAGE_KEY = 'rp_37_st_battalion_portal_v4';
       const SESSION_STORAGE_KEY = 'rp_37_st_battalion_session_v4';
       const SESSION_BACKUP_KEY = 'rp_37_st_battalion_session_backup_v4';
@@ -195,6 +196,11 @@
               'আরপি টু আইসি': '2ic37',
               'আরপি এনসিও': 'nco37'
             },
+            commandAvatars: {
+              'অ্যাডমিন': '',
+              'আরপি টু আইসি': '',
+              'আরপি এনসিও': ''
+            },
             customDutyLocations: ['মেইন গেট', 'কোয়ার্টার গার্ড', 'অস্ত্রাগার', 'ব্যাটালিয়ন হেডকোয়ার্টার', 'পেট্রোল জোন']
           },
           session: null,
@@ -207,9 +213,9 @@
           editingSoldierId: null,
           homeDetailCard: null,
           soldiers: [
-            { id: 'RP-3701', armyNo: 'BD-3701', name: 'করিম', rank: 'সৈনিক', batch: '১ম ব্যাচ', pin: '1111', phone: '01700000001', whatsapp: '01700000001', role: 'আরপি', status: 'অন ডিউটি' },
-            { id: 'RP-3702', armyNo: 'BD-3702', name: 'রফিক', rank: 'ল্যান্স কর্পোরাল', batch: '২য় ব্যাচ', pin: '2222', phone: '01700000002', whatsapp: '01700000002', role: 'আরপি', status: 'অন ডিউটি' },
-            { id: 'RP-3703', armyNo: 'BD-3703', name: 'সালাম', rank: 'সৈনিক', batch: '৩য় ব্যাচ', pin: '3333', phone: '01700000003', whatsapp: '01700000003', role: 'আরপি', status: 'ছুটিতে', leaveFrom: '2026-12-20', leaveTo: '2026-12-25', leaveDays: 6 }
+            { id: 'RP-3701', armyNo: 'BD-3701', name: 'করিম', rank: 'সৈনিক', batch: '১ম ব্যাচ', pin: '1111', phone: '01700000001', whatsapp: '01700000001', role: 'আরপি', status: 'অন ডিউটি', photoData: '' },
+            { id: 'RP-3702', armyNo: 'BD-3702', name: 'রফিক', rank: 'ল্যান্স কর্পোরাল', batch: '২য় ব্যাচ', pin: '2222', phone: '01700000002', whatsapp: '01700000002', role: 'আরপি', status: 'অন ডিউটি', photoData: '' },
+            { id: 'RP-3703', armyNo: 'BD-3703', name: 'সালাম', rank: 'সৈনিক', batch: '৩য় ব্যাচ', pin: '3333', phone: '01700000003', whatsapp: '01700000003', role: 'আরপি', status: 'ছুটিতে', photoData: '', leaveFrom: '2026-12-20', leaveTo: '2026-12-25', leaveDays: 6 }
           ],
           rpDuties: [
             {
@@ -384,6 +390,16 @@
       let isRecordingCall = false;
       let remoteStreamRef = null;
 
+      function getUserAvatar(userId) {
+        if (!userId) return '';
+        const cmdMap = state.settings?.commandAvatars || {};
+        if (Object.prototype.hasOwnProperty.call(cmdMap, userId) && cmdMap[userId]) {
+          return cmdMap[userId];
+        }
+        const s = (state.soldiers || []).find(x => x.id === userId || x.armyNo === userId);
+        return s?.photoData || s?.avatar || '';
+      }
+
       function formatCallDuration(sec) {
         const m = String(Math.floor(sec / 60)).padStart(2, '0');
         const s = String(sec % 60).padStart(2, '0');
@@ -497,7 +513,7 @@
         if (!overlay) {
           overlay = document.createElement('div');
           overlay.id = 'callOverlay';
-          overlay.className = 'fixed inset-0 z-[9999] w-screen h-screen bg-slate-950/95 backdrop-blur-xl flex flex-col items-center justify-between p-6 sm:p-10 no-print';
+          overlay.className = 'fixed inset-0 z-[9999] w-screen h-screen bg-slate-950/95 backdrop-blur-xl flex flex-col items-center justify-between p-6 sm:p-10 no-print overflow-hidden';
           document.body.appendChild(overlay);
         }
 
@@ -515,19 +531,24 @@
                 : 'রিং হচ্ছে... অপেক্ষা করুন';
 
         overlay.innerHTML = `
-          <div class="w-full max-w-md flex items-center justify-between text-xs text-slate-400">
-            <span class="px-3 py-1 rounded-full bg-slate-900 border border-slate-700 text-sky-300 font-semibold">${escapeHtml(directionLabel)}</span>
+          ${activeCall.peerPhoto ? `
+            <div class="absolute inset-0 bg-cover bg-center scale-105 opacity-75 pointer-events-none" style="background-image:url('${escapeHtml(activeCall.peerPhoto)}')"></div>
+            <div class="absolute inset-0 bg-gradient-to-b from-slate-950/75 via-slate-950/45 to-slate-950/90 pointer-events-none"></div>
+          ` : ''}
+
+          <div class="relative z-10 w-full max-w-md flex items-center justify-between text-xs text-slate-300">
+            <span class="px-3 py-1 rounded-full bg-slate-900/90 border border-slate-700 text-sky-300 font-semibold">${escapeHtml(directionLabel)}</span>
             ${isRecordingCall ? '<span class="px-3 py-1 rounded-full bg-rose-950 border border-rose-500/60 text-rose-300 font-bold animate-pulse">● রেকর্ডিং চলছে</span>' : '<span>37 ST RP Audio</span>'}
           </div>
 
-          <div class="flex flex-col items-center text-center space-y-5 my-auto">
+          <div class="relative z-10 flex flex-col items-center text-center space-y-5 my-auto">
             <div class="relative w-32 h-32 flex items-center justify-center">
               ${(isIncomingRing || isOutgoingRinging) ? '<span class="absolute inset-0 rounded-full border-2 border-emerald-400/60 ring-wave"></span><span class="absolute inset-3 rounded-full border-2 border-sky-400/50 ring-wave" style="animation-delay:0.6s"></span>' : ''}
-              <div class="relative w-24 h-24 rounded-full bg-emerald-500/20 border-2 border-emerald-400/70 flex items-center justify-center text-4xl shadow-2xl">📞</div>
+              <div class="relative w-24 h-24 rounded-full bg-slate-950/75 border-2 border-emerald-400/70 flex items-center justify-center text-4xl shadow-2xl">📞</div>
             </div>
             <div class="space-y-1.5">
               <p class="text-sm font-bold ${activeCall.status === 'connected' ? 'text-emerald-400' : 'text-amber-300 animate-pulse'}">${escapeHtml(statusLabel)}</p>
-              <h3 class="text-2xl sm:text-3xl font-bold text-white">${escapeHtml(activeCall.peerName)}</h3>
+              <h3 class="text-2xl sm:text-3xl font-bold text-white drop-shadow">${escapeHtml(activeCall.peerName)}</h3>
               <p id="callDurationText" class="text-lg font-mono text-sky-300">
                 ${activeCall.status === 'connected' ? formatCallDuration(Math.floor((Date.now() - (activeCall.connectedAt || Date.now())) / 1000)) : '00:00'}
               </p>
@@ -535,7 +556,7 @@
             </div>
           </div>
 
-          <div class="w-full max-w-md flex flex-col items-center gap-4 pb-4">
+          <div class="relative z-10 w-full max-w-md flex flex-col items-center gap-4 pb-4">
             ${isIncomingRing ? `
               <div class="flex items-center justify-center gap-6">
                 <button type="button" id="acceptCallBtn" class="w-20 h-20 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-2xl flex flex-col items-center justify-center gap-1">
@@ -549,11 +570,11 @@
               </div>
             ` : `
               <div class="grid grid-cols-3 gap-3 w-full">
-                <button type="button" id="muteCallBtn" class="py-3.5 px-3 rounded-2xl ${activeCall.muted ? 'bg-amber-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'} font-semibold text-sm flex flex-col items-center gap-1">
+                <button type="button" id="muteCallBtn" class="py-3.5 px-3 rounded-2xl ${activeCall.muted ? 'bg-amber-600 text-white' : 'bg-slate-900/90 hover:bg-slate-800 text-white border border-slate-700'} font-semibold text-sm flex flex-col items-center gap-1">
                   <span>${activeCall.muted ? '🔇' : '🎙️'}</span>
                   <span>${activeCall.muted ? 'Unmute' : 'মিউট'}</span>
                 </button>
-                <button type="button" id="recordCallBtn" class="py-3.5 px-3 rounded-2xl ${isRecordingCall ? 'bg-rose-700 text-white border border-rose-400' : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'} font-semibold text-sm flex flex-col items-center gap-1">
+                <button type="button" id="recordCallBtn" class="py-3.5 px-3 rounded-2xl ${isRecordingCall ? 'bg-rose-700 text-white border border-rose-400' : 'bg-slate-900/90 hover:bg-slate-800 text-white border border-slate-700'} font-semibold text-sm flex flex-col items-center gap-1">
                   <span>${isRecordingCall ? '⏹' : '⏺'}</span>
                   <span>${isRecordingCall ? 'স্টপ' : 'রেকর্ড'}</span>
                 </button>
@@ -626,6 +647,7 @@
           callId,
           peerId: targetUserId,
           peerName: getUserLabel(targetUserId),
+          peerPhoto: getUserAvatar(targetUserId),
           direction: 'outgoing',
           status: 'calling',
           muted: false,
@@ -761,6 +783,7 @@
                 callId: incoming.id,
                 peerId: incoming.callerId,
                 peerName: incoming.callerName || getUserLabel(incoming.callerId),
+                peerPhoto: getUserAvatar(incoming.callerId),
                 direction: 'incoming',
                 status: 'ringing',
                 muted: false,
@@ -852,11 +875,15 @@
             <div class="glass-card p-4 space-y-2">
               ${users.length ? users.map(u => {
                 const cleanWa = String(u.whatsapp || u.phone || '').replace(/\D/g, '');
+                const av = getUserAvatar(u.id);
                 return `
                   <div class="p-3 rounded-xl bg-slate-900/75 border border-slate-800 flex items-center justify-between gap-3">
-                    <div class="min-w-0">
-                      <div class="text-sm font-bold text-white truncate">${escapeHtml(u.rank)} ${escapeHtml(u.name)}</div>
-                      <div class="text-xs text-slate-400 truncate">${escapeHtml(u.armyNo || u.id)} • ${escapeHtml(u.status)}${u.phone ? ` • ${escapeHtml(u.phone)}` : ''}</div>
+                    <div class="flex items-center gap-3 min-w-0">
+                      ${av ? `<img src="${escapeHtml(av)}" alt="${escapeHtml(u.name)}" class="zoomable-img w-10 h-10 rounded-full object-cover border border-slate-700 shrink-0" />` : '<div class="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center text-sm shrink-0">👤</div>'}
+                      <div class="min-w-0">
+                        <div class="text-sm font-bold text-white truncate">${escapeHtml(u.rank)} ${escapeHtml(u.name)}</div>
+                        <div class="text-xs text-slate-400 truncate">${escapeHtml(u.armyNo || u.id)} • ${escapeHtml(u.status)}${u.phone ? ` • ${escapeHtml(u.phone)}` : ''}</div>
+                      </div>
                     </div>
                     <div class="flex items-center gap-2 shrink-0 no-print">
                       ${u.phone ? `<a href="tel:${escapeHtml(u.phone)}" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-200 text-xs font-semibold">GSM</a>` : ''}
@@ -1141,7 +1168,8 @@
             activeTab: savedTab,
             adminSubTab: savedAdminSub,
             settings: Object.assign(def.settings, parsed.settings || {}, {
-              passwords: Object.assign(def.settings.passwords, parsed.settings?.passwords || {})
+              passwords: Object.assign(def.settings.passwords, parsed.settings?.passwords || {}),
+              commandAvatars: Object.assign(def.settings.commandAvatars, parsed.settings?.commandAvatars || {})
             })
           });
         } catch {
@@ -1177,6 +1205,9 @@
       let isSyncing = false;
       let pendingDutyPhotoData = '';
       let pendingMessagePhotoData = '';
+      let pendingNewSoldierPhotoData = '';
+      let pendingEditSoldierPhotoData = null;
+      let pendingCommandAvatars = Object.assign({ 'অ্যাডমিন': '', 'আরপি টু আইসি': '', 'আরপি এনসিও': '' }, state.settings?.commandAvatars || {});
       let lightboxFilename = 'rp-photo.jpg';
       let leaveModalSoldierId = null;
       let approveRequestModalId = null;
@@ -1392,8 +1423,32 @@
         } catch { return false; }
       }
 
+      function processAvatarFile(file, maxWidth = 900, quality = 0.82) {
+        return new Promise((resolve, reject) => {
+          if (!file) return reject(new Error('NO_FILE'));
+          if (file.size > MAX_PHOTO_BYTES) return reject(new Error('FILE_TOO_LARGE'));
+          const reader = new FileReader();
+          reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+              const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+              const canvas = document.createElement('canvas');
+              canvas.width = Math.max(1, Math.round(img.width * scale));
+              canvas.height = Math.max(1, Math.round(img.height * scale));
+              const ctx = canvas.getContext('2d');
+              if (!ctx) { resolve(String(reader.result || '')); return; }
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              resolve(canvas.toDataURL('image/jpeg', quality));
+            };
+            img.onerror = reject; img.src = String(reader.result || '');
+          };
+          reader.onerror = reject; reader.readAsDataURL(file);
+        });
+      }
+
       function compressImageFile(file, maxWidth = 1024, quality = 0.78) {
         return new Promise((resolve, reject) => {
+          if (file.size > MAX_PHOTO_BYTES) return reject(new Error('FILE_TOO_LARGE'));
           const reader = new FileReader();
           reader.onload = () => {
             const img = new Image();
@@ -1540,7 +1595,7 @@
         clearAutoLogoutTimer();
         endCall(true);
         if (!state.session) return;
-        state.session = null; state.activeTab = 'home'; state.editingSoldierId = null;
+        state.session = null; state.activeTab = 'home'; state.editingSoldierId = null; pendingEditSoldierPhotoData = null;
         leaveModalSoldierId = null; approveRequestModalId = null;
         writeSessionStorage(null); writeActiveTabStorage('home'); saveLocalState(false); render();
         showToast(reason, 'info');
@@ -1620,8 +1675,13 @@
               state = Object.assign(createDefaultState(), state, remote, {
                 roomId: LOCKED_ROOM_ID, session: localSession, activeTab: localTab,
                 adminSubTab: localAdminSub, theme: remote.theme || localTheme,
-                callDirectoryFilter: localCallFilter, callSearch: localCallSearch, editingSoldierId: null
+                callDirectoryFilter: localCallFilter, callSearch: localCallSearch, editingSoldierId: null,
+                settings: Object.assign(createDefaultState().settings, remote.settings || {}, {
+                  passwords: Object.assign(createDefaultState().settings.passwords, remote.settings?.passwords || {}),
+                  commandAvatars: Object.assign(createDefaultState().settings.commandAvatars, remote.settings?.commandAvatars || {})
+                })
               });
+              pendingCommandAvatars = Object.assign({ 'অ্যাডমিন': '', 'আরপি টু আইসি': '', 'আরপি এনসিও': '' }, state.settings?.commandAvatars || {});
               saveLocalState(false);
               const diff = scanIncomingFeedUpdates(prevSnapshot, state);
               if (state.activeTab === 'messages' && !isModalOrLoginActive() && diff.onlyNewMessages && appendNewMessagesOnly()) patchHeaderAndBadgesOnly();
@@ -1706,9 +1766,20 @@
       }
 
       function renderSoldierEditor(s) {
+        const previewPhoto = pendingEditSoldierPhotoData !== null ? pendingEditSoldierPhotoData : (s.photoData || '');
         return `
           <form data-edit-soldier-form="${escapeHtml(s.id)}" class="p-4 bg-slate-900/95 border border-sky-500/40 rounded-xl space-y-3 my-2">
-            <div class="text-xs font-bold text-sky-300">প্রোফাইল, সেনা নাম্বার, ব্যাচ ও পাসওয়ার্ড আপডেট — ${escapeHtml(s.armyNo || s.id)}</div>
+            <div class="text-xs font-bold text-sky-300">প্রোফাইল, ছবি (সর্বোচ্চ ৫ MB), সেনা নাম্বার, ব্যাচ ও পাসওয়ার্ড আপডেট — ${escapeHtml(s.armyNo || s.id)}</div>
+            <div class="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+              ${previewPhoto ? `<img src="${escapeHtml(previewPhoto)}" alt="Soldier Photo" class="zoomable-img w-14 h-14 rounded-xl object-cover border border-sky-500/40" />` : '<div class="w-14 h-14 rounded-xl bg-slate-800 flex items-center justify-center text-xl">👤</div>'}
+              <div class="space-y-1">
+                <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold cursor-pointer">
+                  📷 আইডির ছবি পরিবর্তন (≤ ৫ MB)
+                  <input id="editSoldierPhotoInput" type="file" accept="image/*" class="hidden" />
+                </label>
+                ${previewPhoto ? `<button type="button" id="removeEditSoldierPhotoBtn" class="ml-2 px-2.5 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-700 text-rose-200 text-xs font-semibold">ছবি মুছুন</button>` : ''}
+              </div>
+            </div>
             <div class="grid sm:grid-cols-5 gap-2.5">
               <input name="armyNo" value="${escapeHtml(s.armyNo || '')}" placeholder="সেনা নাম্বার" class="surface-input border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm font-mono" />
               <input name="rank" value="${escapeHtml(s.rank)}" placeholder="পদবি" required class="surface-input border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm" />
@@ -1746,11 +1817,12 @@
           const pendingReqList = state.requests.filter(r => formatRequestStatusLabel(r.status) === 'Pending');
           const pendingReq = pendingReqList.length;
           const onDutyCount = state.soldiers.filter(s => s.status === 'অন ডিউটি').length;
+          const myPhoto = getUserAvatar(state.session.id);
 
           const renderHomeDetailPanel = () => {
             if (!state.homeDetailCard) return '';
             if (state.homeDetailCard === 'soldiers') {
-              return `<div class="glass-card p-4 space-y-2.5"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-white">মোট সৈনিকের তালিকা (${state.soldiers.length} জন)</h3><button type="button" data-close-home-detail class="text-xs text-slate-400 hover:text-white">বন্ধ করুন</button></div><div class="grid sm:grid-cols-2 md:grid-cols-3 gap-2">${state.soldiers.map(s => `<div class="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs"><div class="font-semibold text-white">${escapeHtml(s.rank)} ${escapeHtml(s.name)}</div><div class="text-slate-400">${escapeHtml(s.armyNo || s.id)} • ${escapeHtml(s.batch || '-')} • ${escapeHtml(s.status)}</div></div>`).join('')}</div></div>`;
+              return `<div class="glass-card p-4 space-y-2.5"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-white">মোট সৈনিকের তালিকা (${state.soldiers.length} জন)</h3><button type="button" data-close-home-detail class="text-xs text-slate-400 hover:text-white">বন্ধ করুন</button></div><div class="grid sm:grid-cols-2 md:grid-cols-3 gap-2">${state.soldiers.map(s => `<div class="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs flex items-center gap-2.5">${s.photoData ? `<img src="${escapeHtml(s.photoData)}" class="zoomable-img w-9 h-9 rounded-lg object-cover border border-slate-700 shrink-0" />` : '<div class="w-9 h-9 rounded-lg bg-slate-800 flex items-center justify-center shrink-0">👤</div>'}<div><div class="font-semibold text-white">${escapeHtml(s.rank)} ${escapeHtml(s.name)}</div><div class="text-slate-400">${escapeHtml(s.armyNo || s.id)} • ${escapeHtml(s.batch || '-')} • ${escapeHtml(s.status)}</div></div></div>`).join('')}</div></div>`;
             }
             if (state.homeDetailCard === 'duties') {
               return `<div class="glass-card p-4 space-y-2.5"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-white">চলমান ডিউটি (${state.dutyList.length})</h3><button type="button" data-close-home-detail class="text-xs text-slate-400 hover:text-white">বন্ধ করুন</button></div><div class="space-y-1.5 text-xs">${state.dutyList.map(d => `<div class="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 flex justify-between"><span><strong class="text-white">${escapeHtml(d.soldierName)}</strong> — ${escapeHtml(d.location)}</span><span class="text-sky-300">${escapeHtml(d.shift)}</span></div>`).join('')}</div></div>`;
@@ -1767,9 +1839,12 @@
           return `
             <div class="space-y-5">
               <div class="glass-card p-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div class="text-xs text-emerald-400 font-semibold">সক্রিয় সেশন</div>
-                  <div class="text-base font-bold text-white">${escapeHtml(state.session.name)} <span class="text-xs font-normal text-slate-400">(${escapeHtml(state.session.role)})</span></div>
+                <div class="flex items-center gap-3">
+                  ${myPhoto ? `<img src="${escapeHtml(myPhoto)}" alt="${escapeHtml(state.session.name)}" class="zoomable-img w-12 h-12 rounded-xl object-cover border border-emerald-500/40" />` : '<div class="w-12 h-12 rounded-xl bg-slate-800 flex items-center justify-center text-xl">🎖️</div>'}
+                  <div>
+                    <div class="text-xs text-emerald-400 font-semibold">সক্রিয় সেশন</div>
+                    <div class="text-base font-bold text-white">${escapeHtml(state.session.name)} <span class="text-xs font-normal text-slate-400">(${escapeHtml(state.session.role)})</span></div>
+                  </div>
                 </div>
                 <div class="flex items-center gap-2">
                   <button type="button" data-tab="calls" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">📞 কল করুন</button>
@@ -1817,8 +1892,8 @@
               <div class="glass-card p-4 space-y-2">
                 <div class="overflow-x-auto scroll-thin">
                   <table class="w-full text-left text-xs sm:text-sm border-collapse">
-                    <thead><tr class="border-b border-slate-700 text-slate-400"><th class="py-2 px-2">সেনা নং</th><th class="py-2 px-2">পদবি</th><th class="py-2 px-2">নাম</th><th class="py-2 px-2">ব্যাচ</th><th class="py-2 px-2">মোবাইল</th><th class="py-2 px-2">অবস্থা</th>${(isCmd || isAdmin) ? '<th class="py-2 px-2 no-print">অ্যাকশন</th>' : ''}</tr></thead>
-                    <tbody>${filtered.map(s => `<tr class="border-b border-slate-800/80"><td class="py-2.5 px-2 font-mono">${escapeHtml(s.armyNo || s.id)}</td><td class="py-2.5 px-2">${escapeHtml(s.rank)}</td><td class="py-2.5 px-2 font-semibold text-white">${escapeHtml(s.name)}</td><td class="py-2.5 px-2">${escapeHtml(s.batch || '-')}</td><td class="py-2.5 px-2">${escapeHtml(s.phone || '-')}</td><td class="py-2.5 px-2">${s.status === 'ছুটিতে' ? `<button type="button" data-open-leave-modal="${escapeHtml(s.id)}" class="px-2.5 py-1 rounded-lg bg-amber-950/70 hover:bg-amber-900/80 border border-amber-500/40 text-amber-200 text-xs font-semibold">ছুটিতে</button>` : escapeHtml(s.status)}</td>${(isCmd || isAdmin) ? `<td class="py-2.5 px-2 no-print whitespace-nowrap space-x-1.5">${isCmd ? `<button type="button" data-edit-soldier="${escapeHtml(s.id)}" class="text-sky-400 hover:underline">সম্পাদনা</button>` : ''}${renderAdminDeleteBtn('data-del-soldier', s.id, 'ডিলিট')}</td>` : ''}</tr>`).join('')}</tbody>
+                    <thead><tr class="border-b border-slate-700 text-slate-400"><th class="py-2 px-2">ছবি</th><th class="py-2 px-2">সেনা নং</th><th class="py-2 px-2">পদবি</th><th class="py-2 px-2">নাম</th><th class="py-2 px-2">ব্যাচ</th><th class="py-2 px-2">মোবাইল</th><th class="py-2 px-2">অবস্থা</th>${(isCmd || isAdmin) ? '<th class="py-2 px-2 no-print">অ্যাকশন</th>' : ''}</tr></thead>
+                    <tbody>${filtered.map(s => `<tr class="border-b border-slate-800/80"><td class="py-2 px-2">${s.photoData ? `<img src="${escapeHtml(s.photoData)}" class="zoomable-img w-9 h-9 rounded-lg object-cover border border-slate-700" />` : '<span class="text-slate-500">-</span>'}</td><td class="py-2.5 px-2 font-mono">${escapeHtml(s.armyNo || s.id)}</td><td class="py-2.5 px-2">${escapeHtml(s.rank)}</td><td class="py-2.5 px-2 font-semibold text-white">${escapeHtml(s.name)}</td><td class="py-2.5 px-2">${escapeHtml(s.batch || '-')}</td><td class="py-2.5 px-2">${escapeHtml(s.phone || '-')}</td><td class="py-2.5 px-2">${s.status === 'ছুটিতে' ? `<button type="button" data-open-leave-modal="${escapeHtml(s.id)}" class="px-2.5 py-1 rounded-lg bg-amber-950/70 hover:bg-amber-900/80 border border-amber-500/40 text-amber-200 text-xs font-semibold">ছুটিতে</button>` : escapeHtml(s.status)}</td>${(isCmd || isAdmin) ? `<td class="py-2.5 px-2 no-print whitespace-nowrap space-x-1.5">${isCmd ? `<button type="button" data-edit-soldier="${escapeHtml(s.id)}" class="text-sky-400 hover:underline">সম্পাদনা</button>` : ''}${renderAdminDeleteBtn('data-del-soldier', s.id, 'ডিলিট')}</td>` : ''}</tr>`).join('')}</tbody>
                   </table>
                 </div>
                 ${state.editingSoldierId && isCmd ? (() => { const target = state.soldiers.find(x => x.id === state.editingSoldierId); return target ? renderSoldierEditor(target) : ''; })() : ''}
@@ -1858,7 +1933,100 @@
         if (tab === 'admin' && isAdmin) {
           const sub = state.adminSubTab || 'ids';
           const totalAccounts = 3 + state.soldiers.length;
-          return `<div class="space-y-4 no-print"><div class="flex flex-wrap gap-2">${[['ids', 'পাসওয়ার্ড ও আইডি'], ['add_soldier', 'নতুন সৈনিক যুক্ত করুন'], ['all_accounts', `সকল আইডি ও পাসওয়ার্ড (${totalAccounts})`], ['locations', 'ডিউটি লোকেশন'], ['settings', 'পোর্টাল সেটিংস'], ['sync', 'সিঙ্ক ও ব্যাকআপ']].map(([key, label]) => `<button type="button" data-admin-sub="${key}" class="px-4 py-2 rounded-xl text-xs font-semibold ${sub === key ? 'accent-btn' : 'glass-card text-slate-300'}">${label}</button>`).join('')}</div>${sub === 'ids' ? `<form id="updatePasswordsForm" class="glass-card p-4 space-y-3"><h3 class="text-sm font-bold text-white">কমান্ড রোল পাসওয়ার্ড</h3><div class="grid sm:grid-cols-3 gap-3">${['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].map(r => `<div><label class="block text-xs text-slate-400 mb-1">${r}</label><input name="pw_${r}" value="${escapeHtml(state.settings.passwords[r] || '')}" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /></div>`).join('')}</div><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">পাসওয়ার্ড আপডেট</button></form>` : ''}${sub === 'add_soldier' ? `<form id="adminAddSoldierForm" class="glass-card p-4 space-y-3"><h3 class="text-sm font-bold text-white">নতুন সৈনিক যুক্ত করুন</h3><div class="grid sm:grid-cols-4 gap-2.5"><input name="armyNo" placeholder="সেনা নাম্বার" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono" /><input name="rank" placeholder="পদবি" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><input name="name" placeholder="নাম" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><input name="batch" placeholder="ব্যাচ" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /></div><div class="grid sm:grid-cols-4 gap-2.5"><input name="phone" placeholder="মোবাইল" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><input name="whatsapp" placeholder="হোয়াটসঅ্যাপ" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><input name="pin" placeholder="পিন" value="1234" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono" /><button type="submit" class="accent-btn rounded-xl px-4 py-2 text-sm font-semibold">যুক্ত করুন</button></div></form>` : ''}${sub === 'all_accounts' ? `<form id="adminEditAllAccountsForm" class="glass-card p-4 space-y-4"><div class="flex justify-between items-center"><h3 class="text-sm font-bold text-white">সকল আইডি ও পাসওয়ার্ড</h3><button type="submit" class="bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-semibold">সেভ ও সিঙ্ক</button></div><div class="grid sm:grid-cols-3 gap-2.5">${['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].map(r => `<div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-xs space-y-1.5"><div class="font-bold text-white">${r}</div><input name="cmd_pw_${r}" value="${escapeHtml(state.settings.passwords[r] || '')}" required class="w-full surface-input border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-emerald-300" /></div>`).join('')}</div></form>` : ''}${sub === 'locations' ? `<div class="glass-card p-4 space-y-3"><form id="addLocationForm" class="flex gap-2"><input name="location" required placeholder="নতুন ডিউটি পোস্ট" class="flex-1 surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">যুক্ত করুন</button></form><div class="flex flex-wrap gap-2">${(state.settings.customDutyLocations || []).map(loc => `<span class="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs flex items-center gap-2">${escapeHtml(loc)}<button type="button" data-del-location="${escapeHtml(loc)}" class="text-rose-400">✕</button></span>`).join('')}</div></div>` : ''}${sub === 'settings' ? `<form id="portalSettingsForm" class="glass-card p-4 space-y-3"><input name="portalTitle" value="${escapeHtml(state.settings.portalTitle)}" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><input name="unitSubtitle" value="${escapeHtml(state.settings.unitSubtitle)}" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">সেভ করুন</button></form>` : ''}${sub === 'sync' ? `<div class="glass-card p-4 space-y-3"><div class="flex flex-wrap gap-2"><button type="button" id="manualPushBtn" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">ক্লাউডে পুশ</button><button type="button" id="manualPullBtn" class="bg-slate-700 text-white px-4 py-2 rounded-xl text-xs font-semibold">ক্লাউড থেকে পুল</button><button type="button" id="exportJsonBtn" class="bg-emerald-700 text-white px-4 py-2 rounded-xl text-xs font-semibold">JSON এক্সপোর্ট</button><label class="bg-amber-700 text-white px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">JSON ইমপোর্ট <input id="importJsonInput" type="file" accept="application/json" class="hidden" /></label></div><div class="text-xs text-slate-400">সর্বশেষ সিঙ্ক: ${escapeHtml(lastSyncTime)}</div></div>` : ''}</div>`;
+          return `
+            <div class="space-y-4 no-print">
+              <div class="flex flex-wrap gap-2">
+                ${[['ids', 'পাসওয়ার্ড ও আইডি ছবি'], ['add_soldier', 'নতুন সৈনিক যুক্ত করুন'], ['all_accounts', `সকল আইডি ও পাসওয়ার্ড (${totalAccounts})`], ['locations', 'ডিউটি লোকেশন'], ['settings', 'পোর্টাল সেটিংস'], ['sync', 'সিঙ্ক ও ব্যাকআপ']].map(([key, label]) => `<button type="button" data-admin-sub="${key}" class="px-4 py-2 rounded-xl text-xs font-semibold ${sub === key ? 'accent-btn' : 'glass-card text-slate-300'}">${label}</button>`).join('')}
+              </div>
+
+              ${sub === 'ids' ? `
+                <form id="updatePasswordsForm" class="glass-card p-4 space-y-4">
+                  <h3 class="text-sm font-bold text-white">কমান্ড রোল পাসওয়ার্ড ও ছবি (সর্বোচ্চ ৫ MB)</h3>
+                  <div class="grid md:grid-cols-3 gap-3">
+                    ${['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].map(r => {
+                      const av = pendingCommandAvatars[r] || '';
+                      return `
+                        <div class="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5">
+                          <div class="font-bold text-sky-300 text-sm">${r}</div>
+                          <input name="pw_${r}" value="${escapeHtml(state.settings.passwords[r] || '')}" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                          <div class="flex items-center gap-2.5">
+                            ${av ? `<img src="${escapeHtml(av)}" alt="${r}" class="zoomable-img w-12 h-12 rounded-xl object-cover border border-emerald-500/40 shrink-0" />` : '<div class="w-12 h-12 rounded-xl bg-slate-800 flex items-center justify-center text-lg shrink-0">👤</div>'}
+                            <div class="space-y-1">
+                              <label class="inline-block px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold cursor-pointer">
+                                📷 ছবি (≤5MB)
+                                <input type="file" accept="image/*" data-cmd-avatar-role="${escapeHtml(r)}" class="hidden" />
+                              </label>
+                              ${av ? `<button type="button" data-remove-cmd-avatar="${escapeHtml(r)}" class="block text-[11px] text-rose-300 hover:underline">ছবি মুছুন</button>` : ''}
+                            </div>
+                          </div>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                  <button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">পাসওয়ার্ড ও ছবি আপডেট</button>
+                </form>
+              ` : ''}
+
+              ${sub === 'add_soldier' ? `
+                <form id="adminAddSoldierForm" class="glass-card p-4 space-y-3">
+                  <h3 class="text-sm font-bold text-white">নতুন সৈনিক যুক্ত করুন (আইডির ছবি সর্বোচ্চ ৫ MB)</h3>
+                  <div class="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-slate-900/80 border border-slate-800">
+                    ${pendingNewSoldierPhotoData ? `<img src="${escapeHtml(pendingNewSoldierPhotoData)}" class="zoomable-img w-14 h-14 rounded-xl object-cover border border-emerald-500/40" />` : '<div class="w-14 h-14 rounded-xl bg-slate-800 flex items-center justify-center text-xl">👤</div>'}
+                    <div class="space-y-1">
+                      <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold cursor-pointer">
+                        📷 আইডির ছবি যুক্ত করুন (≤ 5 MB)
+                        <input id="newSoldierPhotoInput" type="file" accept="image/*" class="hidden" />
+                      </label>
+                      ${pendingNewSoldierPhotoData ? `<button type="button" id="removeNewSoldierPhotoBtn" class="ml-2 text-xs text-rose-300 hover:underline">ছবি মুছুন</button>` : ''}
+                    </div>
+                  </div>
+                  <div class="grid sm:grid-cols-4 gap-2.5">
+                    <input name="armyNo" placeholder="সেনা নাম্বার" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono" />
+                    <input name="rank" placeholder="পদবি" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                    <input name="name" placeholder="নাম" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                    <input name="batch" placeholder="ব্যাচ" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                  </div>
+                  <div class="grid sm:grid-cols-4 gap-2.5">
+                    <input name="phone" placeholder="মোবাইল" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                    <input name="whatsapp" placeholder="হোয়াটসঅ্যাপ" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                    <input name="pin" placeholder="পিন" value="1234" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono" />
+                    <button type="submit" class="accent-btn rounded-xl px-4 py-2 text-sm font-semibold">যুক্ত করুন</button>
+                  </div>
+                </form>
+              ` : ''}
+
+              ${sub === 'all_accounts' ? `
+                <form id="adminEditAllAccountsForm" class="glass-card p-4 space-y-4">
+                  <div class="flex justify-between items-center">
+                    <h3 class="text-sm font-bold text-white">সকল আইডি, ছবি (≤ ৫ MB) ও পাসওয়ার্ড</h3>
+                    <button type="submit" class="bg-emerald-600 text-white px-4 py-2 rounded-xl text-xs font-semibold">সেভ ও সিঙ্ক</button>
+                  </div>
+                  <div class="grid sm:grid-cols-3 gap-2.5">
+                    ${['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].map(r => {
+                      const av = pendingCommandAvatars[r] || '';
+                      return `
+                        <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-xs space-y-2">
+                          <div class="font-bold text-white">${r}</div>
+                          <input name="cmd_pw_${r}" value="${escapeHtml(state.settings.passwords[r] || '')}" required class="w-full surface-input border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-emerald-300" />
+                          <div class="flex items-center gap-2">
+                            ${av ? `<img src="${escapeHtml(av)}" class="zoomable-img w-10 h-10 rounded-lg object-cover border border-slate-700 shrink-0" />` : '<div class="w-10 h-10 rounded-lg bg-slate-800 flex items-center justify-center shrink-0">👤</div>'}
+                            <label class="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-600 text-white font-semibold cursor-pointer">
+                              📷 ছবি (≤5MB)
+                              <input type="file" accept="image/*" data-cmd-avatar-role="${escapeHtml(r)}" class="hidden" />
+                            </label>
+                          </div>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                </form>
+              ` : ''}
+
+              ${sub === 'locations' ? `<div class="glass-card p-4 space-y-3"><form id="addLocationForm" class="flex gap-2"><input name="location" required placeholder="নতুন ডিউটি পোস্ট" class="flex-1 surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">যুক্ত করুন</button></form><div class="flex flex-wrap gap-2">${(state.settings.customDutyLocations || []).map(loc => `<span class="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs flex items-center gap-2">${escapeHtml(loc)}<button type="button" data-del-location="${escapeHtml(loc)}" class="text-rose-400">✕</button></span>`).join('')}</div></div>` : ''}
+              ${sub === 'settings' ? `<form id="portalSettingsForm" class="glass-card p-4 space-y-3"><input name="portalTitle" value="${escapeHtml(state.settings.portalTitle)}" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><input name="unitSubtitle" value="${escapeHtml(state.settings.unitSubtitle)}" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">সেভ করুন</button></form>` : ''}
+              ${sub === 'sync' ? `<div class="glass-card p-4 space-y-3"><div class="flex flex-wrap gap-2"><button type="button" id="manualPushBtn" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">ক্লাউডে পুশ</button><button type="button" id="manualPullBtn" class="bg-slate-700 text-white px-4 py-2 rounded-xl text-xs font-semibold">ক্লাউড থেকে পুল</button><button type="button" id="exportJsonBtn" class="bg-emerald-700 text-white px-4 py-2 rounded-xl text-xs font-semibold">JSON এক্সপোর্ট</button><label class="bg-amber-700 text-white px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer">JSON ইমপোর্ট <input id="importJsonInput" type="file" accept="application/json" class="hidden" /></label></div><div class="text-xs text-slate-400">সর্বশেষ সিঙ্ক: ${escapeHtml(lastSyncTime)}</div></div>` : ''}
+            </div>
+          `;
         }
 
         return '<div class="glass-card p-6 text-center text-slate-400">এই ট্যাবে প্রবেশের অনুমতি নেই।</div>';
@@ -1960,9 +2128,13 @@
         if (target.closest('#topNotifBarBtn')) {
           writeNavScroll(readNavScroll());
           const t = canAccessTab(latestNotifTab) ? latestNotifTab : 'messages';
-          state.activeTab = t; state.editingSoldierId = null; writeActiveTabStorage(t); clearTabUnread(t); render(); return;
+          state.activeTab = t; state.editingSoldierId = null; pendingEditSoldierPhotoData = null; writeActiveTabStorage(t); clearTabUnread(t); render(); return;
         }
         if (target.closest('#clearMessagePhotoBtn')) { pendingMessagePhotoData = ''; render(); return; }
+        if (target.closest('#removeNewSoldierPhotoBtn')) { pendingNewSoldierPhotoData = ''; render(); return; }
+        if (target.closest('#removeEditSoldierPhotoBtn')) { pendingEditSoldierPhotoData = ''; render(); return; }
+        const remCmdBtn = target.closest('[data-remove-cmd-avatar]');
+        if (remCmdBtn) { const r = remCmdBtn.getAttribute('data-remove-cmd-avatar'); pendingCommandAvatars[r] = ''; render(); return; }
         const dlMsgBtn = target.closest('[data-download-msg-photo]');
         if (dlMsgBtn) { const msg = (state.messages || []).find(m => m.id === dlMsgBtn.getAttribute('data-download-msg-photo')); if (msg?.photoData) downloadImageData(msg.photoData, `rp-message-${msg.id}.jpg`); return; }
         if (target.closest('#lightboxDownloadBtn')) { const img = document.getElementById('lightboxImg'); if (img?.src) downloadImageData(img.src, lightboxFilename); return; }
@@ -1979,7 +2151,7 @@
         if (tabBtn) {
           writeNavScroll(readNavScroll());
           const nextTab = tabBtn.getAttribute('data-tab');
-          state.activeTab = nextTab; state.editingSoldierId = null; writeActiveTabStorage(nextTab); clearTabUnread(nextTab); render(); return;
+          state.activeTab = nextTab; state.editingSoldierId = null; pendingEditSoldierPhotoData = null; writeActiveTabStorage(nextTab); clearTabUnread(nextTab); render(); return;
         }
         if (target.closest('#themeToggleBtn')) { state.theme = state.theme === 'olive' ? 'slate' : 'olive'; saveLocalState(false); render(); return; }
         if (target.closest('#logoutBtn')) { performAutoLogout('লগআউট সম্পন্ন হয়েছে'); return; }
@@ -1999,8 +2171,8 @@
         const waAttBtn = target.closest('[data-whatsapp-attendance]');
         if (waAttBtn) { sendAttendanceToWhatsapp(waAttBtn.getAttribute('data-whatsapp-attendance') || state.attendanceDate); return; }
         const editSoldierBtn = target.closest('[data-edit-soldier]');
-        if (editSoldierBtn) { state.editingSoldierId = editSoldierBtn.getAttribute('data-edit-soldier'); render(); return; }
-        if (target.closest('#cancelEditSoldier')) { state.editingSoldierId = null; render(); return; }
+        if (editSoldierBtn) { state.editingSoldierId = editSoldierBtn.getAttribute('data-edit-soldier'); pendingEditSoldierPhotoData = null; render(); return; }
+        if (target.closest('#cancelEditSoldier')) { state.editingSoldierId = null; pendingEditSoldierPhotoData = null; render(); return; }
         const delSoldierBtn = target.closest('[data-del-soldier]');
         if (delSoldierBtn) { if (!requireAdminDelete('নামীয় তালিকা থেকে ডিলিট')) return; const id = delSoldierBtn.getAttribute('data-del-soldier'); mutateAndSync(() => { state.soldiers = state.soldiers.filter(s => s.id !== id); if (state.editingSoldierId === id) state.editingSoldierId = null; }, 'সৈনিক ডিলিট হয়েছে'); return; }
         const delRpDuty = target.closest('[data-del-rp-duty]');
@@ -2064,13 +2236,46 @@
           const days = calcLeaveDays(f, t) || 1; const p = document.getElementById('approveDaysPreview');
           if (p) p.textContent = `অনুমোদিত ছুটি: ${days} দিন`;
         }
-        if (target.id === 'rpDutyPhotoInput' && target.files?.[0]) pendingDutyPhotoData = await compressImageFile(target.files[0], 1024, 0.78).catch(() => '');
+
+        const cmdRole = target.getAttribute('data-cmd-avatar-role');
+        if (cmdRole && target.files?.[0]) {
+          try {
+            pendingCommandAvatars[cmdRole] = await processAvatarFile(target.files[0], 900, 0.82);
+            render(); showToast(`${cmdRole}-এর ছবি যুক্ত হয়েছে (≤ ৫ MB)`, 'success');
+          } catch (err) {
+            showToast(err?.message === 'FILE_TOO_LARGE' ? 'ছবির সাইজ ৫ MB-এর বেশি হতে পারবে না!' : 'ছবি লোড করা যায়নি', 'error');
+          }
+          return;
+        }
+        if (target.id === 'newSoldierPhotoInput' && target.files?.[0]) {
+          try {
+            pendingNewSoldierPhotoData = await processAvatarFile(target.files[0], 900, 0.82);
+            render(); showToast('সৈনিকের ছবি যুক্ত হয়েছে (≤ ৫ MB)', 'success');
+          } catch (err) {
+            showToast(err?.message === 'FILE_TOO_LARGE' ? 'ছবির সাইজ ৫ MB-এর বেশি হতে পারবে না!' : 'ছবি লোড করা যায়নি', 'error');
+          }
+          return;
+        }
+        if (target.id === 'editSoldierPhotoInput' && target.files?.[0]) {
+          try {
+            pendingEditSoldierPhotoData = await processAvatarFile(target.files[0], 900, 0.82);
+            render(); showToast('ছবি আপডেট হয়েছে (≤ ৫ MB)', 'success');
+          } catch (err) {
+            showToast(err?.message === 'FILE_TOO_LARGE' ? 'ছবির সাইজ ৫ MB-এর বেশি হতে পারবে না!' : 'ছবি লোড করা যায়নি', 'error');
+          }
+          return;
+        }
+        if (target.id === 'rpDutyPhotoInput' && target.files?.[0]) {
+          try { pendingDutyPhotoData = await compressImageFile(target.files[0], 1024, 0.78); }
+          catch { showToast('ছবির সাইজ ৫ MB-এর বেশি হতে পারবে না!', 'error'); }
+        }
         if ((target.id === 'msgCameraInput' || target.id === 'msgGalleryInput') && target.files?.[0]) {
-          pendingMessagePhotoData = await compressImageFile(target.files[0], 1024, 0.75); render(); showToast('ছবি যুক্ত হয়েছে, পাঠান চাপুন', 'info');
+          try { pendingMessagePhotoData = await compressImageFile(target.files[0], 1024, 0.75); render(); showToast('ছবি যুক্ত হয়েছে, পাঠান চাপুন', 'info'); }
+          catch { showToast('ছবির সাইজ ৫ MB-এর বেশি হতে পারবে না!', 'error'); }
         }
         if (target.id === 'importJsonInput' && target.files?.[0]) {
           const reader = new FileReader();
-          reader.onload = () => { try { const parsed = JSON.parse(String(reader.result || '{}')); mutateAndSync(() => { state = Object.assign(createDefaultState(), state, parsed, { roomId: LOCKED_ROOM_ID }); }, 'JSON ব্যাকআপ ইমপোর্ট হয়েছে'); } catch { showToast('অবৈধ JSON ফাইল', 'error'); } };
+          reader.onload = () => { try { const parsed = JSON.parse(String(reader.result || '{}')); mutateAndSync(() => { state = Object.assign(createDefaultState(), state, parsed, { roomId: LOCKED_ROOM_ID }); pendingCommandAvatars = Object.assign({ 'অ্যাডমিন': '', 'আরপি টু আইসি': '', 'আরপি এনসিও': '' }, state.settings?.commandAvatars || {}); }, 'JSON ব্যাকআপ ইমপোর্ট হয়েছে'); } catch { showToast('অবৈধ JSON ফাইল', 'error'); } };
           reader.readAsText(target.files[0]);
         }
       });
@@ -2104,17 +2309,39 @@
         if (form.id === 'adminAddSoldierForm') {
           const fd = new FormData(form); const armyNo = String(fd.get('armyNo') || '').trim(); const rank = String(fd.get('rank') || '').trim(); const name = String(fd.get('name') || '').trim(); const pin = String(fd.get('pin') || '1234').trim();
           if (!armyNo || !rank || !name || !pin) return showToast('সব তথ্য পূরণ করুন', 'error');
-          mutateAndSync(() => { state.soldiers.push({ id: armyNo, armyNo, rank, name, batch: String(fd.get('batch') || '').trim(), phone: String(fd.get('phone') || '').trim(), whatsapp: String(fd.get('whatsapp') || '').trim(), pin, role: 'আরপি', status: 'অন ডিউটি' }); }, `নতুন সৈনিক যুক্ত হয়েছে: ${name}`);
+          mutateAndSync(() => {
+            state.soldiers.push({ id: armyNo, armyNo, rank, name, batch: String(fd.get('batch') || '').trim(), phone: String(fd.get('phone') || '').trim(), whatsapp: String(fd.get('whatsapp') || '').trim(), pin, role: 'আরপি', status: 'অন ডিউটি', photoData: pendingNewSoldierPhotoData || '' });
+            pendingNewSoldierPhotoData = '';
+          }, `নতুন সৈনিক যুক্ত হয়েছে: ${name}`);
           form.reset(); return;
         }
         if (form.id === 'adminEditAllAccountsForm') {
           if (!isAdminUser()) return showToast('শুধুমাত্র অ্যাডমিন এডিট করতে পারবেন।', 'error');
           const fd = new FormData(form);
-          mutateAndSync(() => { ['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].forEach(r => { state.settings.passwords[r] = String(fd.get('cmd_pw_' + r) || state.settings.passwords[r]); }); }, 'পাসওয়ার্ড সেভ ও সিঙ্ক হয়েছে');
+          mutateAndSync(() => {
+            ['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].forEach(r => {
+              state.settings.passwords[r] = String(fd.get('cmd_pw_' + r) || state.settings.passwords[r]);
+              state.settings.commandAvatars[r] = pendingCommandAvatars[r] || '';
+            });
+          }, 'পাসওয়ার্ড ও ছবি সেভ ও সিঙ্ক হয়েছে');
           return;
         }
         const editSoldierId = form.getAttribute('data-edit-soldier-form');
-        if (editSoldierId) { const fd = new FormData(form); mutateAndSync(() => { const s = state.soldiers.find(x => x.id === editSoldierId); if (s) { s.armyNo = String(fd.get('armyNo') || ''); s.rank = String(fd.get('rank') || ''); s.name = String(fd.get('name') || ''); s.batch = String(fd.get('batch') || '').trim(); s.role = String(fd.get('role') || 'আরপি'); s.phone = String(fd.get('phone') || ''); s.whatsapp = String(fd.get('whatsapp') || ''); s.status = String(fd.get('status') || 'অন ডিউটি'); s.pin = String(fd.get('pin') || s.pin); } state.editingSoldierId = null; }, 'প্রোফাইল আপডেট হয়েছে'); return; }
+        if (editSoldierId) {
+          const fd = new FormData(form);
+          mutateAndSync(() => {
+            const s = state.soldiers.find(x => x.id === editSoldierId);
+            if (s) {
+              s.armyNo = String(fd.get('armyNo') || ''); s.rank = String(fd.get('rank') || ''); s.name = String(fd.get('name') || '');
+              s.batch = String(fd.get('batch') || '').trim(); s.role = String(fd.get('role') || 'আরপি');
+              s.phone = String(fd.get('phone') || ''); s.whatsapp = String(fd.get('whatsapp') || '');
+              s.status = String(fd.get('status') || 'অন ডিউটি'); s.pin = String(fd.get('pin') || s.pin);
+              if (pendingEditSoldierPhotoData !== null) s.photoData = pendingEditSoldierPhotoData;
+            }
+            state.editingSoldierId = null; pendingEditSoldierPhotoData = null;
+          }, 'প্রোফাইল ও ছবি আপডেট হয়েছে');
+          return;
+        }
         if (form.id === 'addDutyForm') { const fd = new FormData(form); const sid = String(fd.get('soldierId') || ''); const s = state.soldiers.find(x => x.id === sid); const id = 'D-' + Date.now(); seenNotifKeys.add('duty-' + id); mutateAndSync(() => { state.dutyList.unshift({ id, soldierId: sid, soldierName: s ? `${s.rank} ${s.name}` : sid, location: String(fd.get('location') || ''), shift: String(fd.get('shift') || ''), status: 'Assigned' }); }, 'ডিউটি বরাদ্দ হয়েছে'); return; }
         if (form.id === 'addOrderForm') { const fd = new FormData(form); const id = 'O-' + Date.now(); seenNotifKeys.add('ord-' + id); mutateAndSync(() => { state.todaysOrders.unshift({ id, title: String(fd.get('title') || ''), detail: String(fd.get('detail') || ''), issuedBy: state.session?.name || 'অ্যাডমিন', createdAt: nowBn() }); }, 'আদেশ জারি হয়েছে'); return; }
         if (form.id === 'addReportForm') { const fd = new FormData(form); const id = 'NR-' + Date.now(); seenNotifKeys.add('rep-' + id); mutateAndSync(() => { state.nightReports.unshift({ id, shift: String(fd.get('shift') || ''), summary: String(fd.get('summary') || ''), reportedBy: state.session?.name || 'আরপি', createdAt: nowBn() }); }, 'প্রতিবেদন জমা হয়েছে'); return; }
@@ -2134,7 +2361,16 @@
           if (leaveDays <= 0) return showToast('শেষ তারিখ অবশ্যই শুরুর তারিখের সমান বা পরের হতে হবে।', 'error');
           mutateAndSync(() => { const req = state.requests.find(x => x.id === reqId); if (!req) return; req.status = 'অনুমোদিত'; req.leaveFrom = leaveFrom; req.leaveTo = leaveTo; req.leaveDays = leaveDays; req.approvedDays = leaveDays; const soldier = state.soldiers.find(s => s.id === req.soldierId); if (soldier) { soldier.status = 'ছুটিতে'; soldier.leaveFrom = leaveFrom; soldier.leaveTo = leaveTo; soldier.leaveDays = leaveDays; } approveRequestModalId = null; }, `ছুটি অনুমোদিত হয়েছে (${leaveDays} দিন)`); return;
         }
-        if (form.id === 'updatePasswordsForm') { const fd = new FormData(form); mutateAndSync(() => { ['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].forEach(r => { state.settings.passwords[r] = String(fd.get('pw_' + r) || state.settings.passwords[r]); }); }, 'পাসওয়ার্ড আপডেট হয়েছে'); return; }
+        if (form.id === 'updatePasswordsForm') {
+          const fd = new FormData(form);
+          mutateAndSync(() => {
+            ['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].forEach(r => {
+              state.settings.passwords[r] = String(fd.get('pw_' + r) || state.settings.passwords[r]);
+              state.settings.commandAvatars[r] = pendingCommandAvatars[r] || '';
+            });
+          }, 'পাসওয়ার্ড ও ছবি আপডেট হয়েছে');
+          return;
+        }
         if (form.id === 'addLocationForm') { const fd = new FormData(form); const loc = String(fd.get('location') || '').trim(); if (!loc) return; mutateAndSync(() => { state.settings.customDutyLocations = Array.from(new Set([...(state.settings.customDutyLocations || []), loc])); }, 'লোকেশন যুক্ত হয়েছে'); return; }
         if (form.id === 'leaveDetailsForm') {
           const sid = form.getAttribute('data-leave-soldier-id'); const fd = new FormData(form); const leaveFrom = String(fd.get('leaveFrom') || ''); const leaveTo = String(fd.get('leaveTo') || ''); const leaveDays = calcLeaveDays(leaveFrom, leaveTo);
@@ -2165,6 +2401,7 @@
             const localTab = state.activeTab || readActiveTabStorage();
             const localAdminSub = state.adminSubTab || readAdminSubStorage();
             state = Object.assign(createDefaultState(), data.payload, { roomId: LOCKED_ROOM_ID, session: localSession, activeTab: localTab, adminSubTab: localAdminSub });
+            pendingCommandAvatars = Object.assign({ 'অ্যাডমিন': '', 'আরপি টু আইসি': '', 'আরপি এনসিও': '' }, state.settings?.commandAvatars || {});
             const diff = scanIncomingFeedUpdates(prevSnapshot, state);
             if (state.activeTab === 'messages' && !isModalOrLoginActive() && diff.onlyNewMessages && appendNewMessagesOnly()) patchHeaderAndBadgesOnly();
             else if (!isUserTypingOrFocused() && !isModalOrLoginActive()) render();
