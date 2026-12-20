@@ -27,6 +27,7 @@
       --accent-hover: #65a30d;
       --muted-surface: rgba(15, 23, 14, 0.9);
     }
+    html { font-size: 16px; }
     body {
       font-family: 'Hind Siliguri', 'Inter', system-ui, -apple-system, sans-serif;
       background-color: var(--bg-main);
@@ -38,35 +39,71 @@
       min-height: 100vh;
       overflow-x: hidden;
     }
+    #app img { cursor: zoom-in; }
     .glass-card {
       background: var(--card-bg);
       border: 1px solid var(--card-border);
       backdrop-filter: blur(12px);
       border-radius: 1rem;
     }
-    .accent-btn { background-color: var(--accent); color: #fff; }
+    .accent-btn { background-color: var(--accent); color: #ffffff; }
     .accent-btn:hover { background-color: var(--accent-hover); }
     .surface-input { background-color: var(--muted-surface); }
     .scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
     .scroll-thin::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .toast-anim { animation: toastIn 0.22s ease-out; }
+    @media print {
+      body, body.theme-olive {
+        background: #ffffff !important;
+        color: #0f172a !important;
+        padding-bottom: 0 !important;
+      }
+      .no-print, #toastContainer, #lightboxModal, #callOverlay { display: none !important; }
+      .print-only { display: block !important; }
+      .glass-card {
+        background: #ffffff !important;
+        border: 1px solid #cbd5e1 !important;
+        box-shadow: none !important;
+        backdrop-filter: none !important;
+        color: #0f172a !important;
+      }
+      table, th, td { color: #0f172a !important; border-color: #cbd5e1 !important; }
+    }
+    .print-only { display: none; }
   </style>
 </head>
 <body>
   <div id="app" class="min-h-screen flex flex-col"></div>
   <audio id="remoteAudio" autoplay playsinline class="hidden"></audio>
-  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none"></div>
+
+  <div id="lightboxModal" class="fixed inset-0 z-50 bg-black/85 hidden items-center justify-center p-4 no-print" role="dialog" aria-modal="true">
+    <div class="relative max-w-4xl w-full flex flex-col items-center gap-3">
+      <div class="w-full flex items-center justify-end gap-2">
+        <button type="button" id="lightboxDownloadBtn" class="text-white bg-emerald-700 hover:bg-emerald-600 px-3.5 py-1.5 rounded-xl text-sm font-semibold">⬇ ডাউনলোড</button>
+        <button type="button" id="closeLightboxBtn" class="text-white bg-slate-800 hover:bg-slate-700 px-3.5 py-1.5 rounded-xl text-sm">বন্ধ করুন ✕</button>
+      </div>
+      <img id="lightboxImg" src="" alt="Preview" class="max-h-[78vh] w-auto mx-auto rounded-xl border border-slate-700" />
+    </div>
+  </div>
+
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none no-print"></div>
 
   <script>
     (function () {
       'use strict';
 
       const FIREBASE_DB_BASE_URL = 'https://st-rp-sec-373ad-default-rtdb.firebaseio.com';
-      const LOCKED_ROOM_ID = '37st-rp-main';
+      const CLOUD_SYNC_INTERVAL_MS = 3000;
       const STORAGE_KEY = 'rp_37_st_battalion_portal_v4';
-      const SESSION_KEY = 'rp_37_st_battalion_session_v4';
+      const SESSION_STORAGE_KEY = 'rp_37_st_battalion_session_v4';
+      const NAV_SCROLL_KEY = 'rp_37_st_nav_scroll_v1';
       const RINGTONE_PREF_KEY = 'rp_37_st_ringtone_pref_v1';
       const CUSTOM_RINGTONE_KEY = 'rp_37_st_custom_ringtone_v1';
-      const SYNC_MS = 2500;
+      const LOCKED_ROOM_ID = '37st-rp-main';
 
       const COMMAND_ROLES = [
         { id: 'অ্যাডমিন', rank: 'কমান্ড', name: 'অ্যাডমিন', status: 'কমান্ড ডেস্ক', group: 'command' },
@@ -75,10 +112,23 @@
       ];
 
       const ROLE_PERMISSIONS = {
-        'অ্যাডমিন': ['messages', 'soldiers', 'attendance'],
-        'আরপি টু আইসি': ['messages', 'soldiers', 'attendance'],
-        'আরপি এনসিও': ['messages', 'soldiers', 'attendance'],
-        'আরপি': ['messages', 'soldiers']
+        'অ্যাডমিন': ['home', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests', 'admin'],
+        'আরপি টু আইসি': ['home', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests'],
+        'আরপি এনসিও': ['home', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests'],
+        'আরপি': ['home', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages']
+      };
+
+      const TAB_LABELS = {
+        home: 'হোম',
+        rp_duties: 'আরপি দায়িত্ব কর্তব্য',
+        soldiers: 'নামীয় তালিকা',
+        duties: 'ডিউটি লিস্ট',
+        orders: 'আজকের আদেশ',
+        reports: 'রাত্রিকালীন প্রতিবেদন',
+        messages: 'মেসেজ ও কল',
+        attendance: 'হাজিরা',
+        requests: 'রিকোয়েস্ট',
+        admin: 'অ্যাডমিন ও সিঙ্ক'
       };
 
       const RTC_CONFIG = {
@@ -90,42 +140,61 @@
 
       function nowBn() { return new Date().toLocaleString('bn-BD'); }
       function todayIso() { return new Date().toISOString().slice(0, 10); }
-      function escapeHtml(s) {
-        return String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+
+      function escapeHtml(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
       }
 
-      function showToast(msg, type = 'info') {
-        const box = document.getElementById('toastContainer');
-        if (!box) return;
-        const cls = type === 'error' ? 'bg-rose-950 border-rose-500/60 text-rose-200'
-          : type === 'success' ? 'bg-emerald-950 border-emerald-500/60 text-emerald-200'
-          : 'bg-slate-900 border-sky-500/60 text-sky-200';
-        const el = document.createElement('div');
-        el.className = `border rounded-xl px-4 py-2.5 text-sm shadow-xl ${cls}`;
-        el.textContent = msg;
-        box.appendChild(el);
-        setTimeout(() => el.remove(), 3500);
-      }
-
-      function defaultState() {
+      function createDefaultState() {
         return {
           roomId: LOCKED_ROOM_ID,
           updatedAt: 0,
           theme: 'slate',
-          activeTab: 'messages',
+          settings: {
+            portalTitle: '37 ST Battalion RP Section',
+            unitSubtitle: 'কমান্ড ও রিয়েল-টাইম অপারেশনাল পোর্টাল',
+            passwords: {
+              'অ্যাডমিন': 'admin37',
+              'আরপি টু আইসি': '2ic37',
+              'আরপি এনসিও': 'nco37'
+            },
+            customDutyLocations: ['মেইন গেট', 'কোয়ার্টার গার্ড', 'অস্ত্রাগার', 'ব্যাটালিয়ন হেডকোয়ার্টার', 'পেট্রোল জোন']
+          },
+          session: null,
+          activeTab: 'home',
           selectedChatTarget: 'ALL',
           directoryFilter: 'ALL',
           attendanceDate: todayIso(),
-          session: null,
+          soldierSearch: '',
           soldiers: [
-            { id: 'RP-3701', armyNo: 'BD-3701', name: 'করিম', rank: 'সৈনিক', pin: '1111', phone: '01700000001', role: 'আরপি', status: 'অন ডিউটি' },
-            { id: 'RP-3702', armyNo: 'BD-3702', name: 'রফিক', rank: 'ল্যান্স কর্পোরাল', pin: '2222', phone: '01700000002', role: 'আরপি', status: 'অন ডিউটি' },
-            { id: 'RP-3703', armyNo: 'BD-3703', name: 'সালাম', rank: 'সৈনিক', pin: '3333', phone: '01700000003', role: 'আরপি', status: 'ছুটিতে' }
+            { id: 'RP-3701', armyNo: 'BD-3701', name: 'করিম', rank: 'সৈনিক', batch: '১ম ব্যাচ', pin: '1111', phone: '01700000001', whatsapp: '01700000001', role: 'আরপি', status: 'অন ডিউটি' },
+            { id: 'RP-3702', armyNo: 'BD-3702', name: 'রফিক', rank: 'ল্যান্স কর্পোরাল', batch: '২য় ব্যাচ', pin: '2222', phone: '01700000002', whatsapp: '01700000002', role: 'আরপি', status: 'অন ডিউটি' },
+            { id: 'RP-3703', armyNo: 'BD-3703', name: 'সালাম', rank: 'সৈনিক', batch: '৩য় ব্যাচ', pin: '3333', phone: '01700000003', whatsapp: '01700000003', role: 'আরপি', status: 'ছুটিতে', leaveFrom: '2026-12-20', leaveTo: '2026-12-25', leaveDays: 6 }
+          ],
+          rpDuties: [
+            { id: 'RPD-1', title: 'প্রবেশদ্বার ও আইডি যাচাই প্রোটোকল', description: 'সকল দর্শনার্থী ও যানবাহনের গেট পাস যাচাই করুন।', updatedBy: 'অ্যাডমিন', updatedAt: nowBn() }
+          ],
+          dutyList: [
+            { id: 'D-1', soldierId: 'RP-3701', soldierName: 'সৈনিক করিম', location: 'মেইন গেট', shift: '০৬:০০ - ১২:০০', status: 'Assigned' }
+          ],
+          todaysOrders: [
+            { id: 'O-1', title: 'সকালের ব্রিফিং', detail: '০৫:৪৫ ঘটিকায় প্যারেড গ্রাউন্ডে উপস্থিত থাকুন।', issuedBy: 'অ্যাডমিন', createdAt: nowBn() }
+          ],
+          nightReports: [
+            { id: 'NR-1', shift: '২২:০০ - ০৪:০০', summary: 'সকল পোস্ট স্বাভাবিক আছে।', reportedBy: 'আরপি এনসিও', createdAt: nowBn() }
           ],
           messages: [
             { id: 'M-1', sender: 'অ্যাডমিন', senderId: 'অ্যাডমিন', toUserId: 'ALL', role: 'অ্যাডমিন', text: '37 ST Battalion RP Section পোর্টালে স্বাগতম।', createdAt: nowBn() }
           ],
-          attendance: {}
+          attendance: {},
+          requests: [
+            { id: 'REQ-1', soldierId: 'RP-3703', soldierName: 'সৈনিক সালাম', type: 'জরুরি ছুটি', reason: 'পারিবারিক জরুরি কাজ', leaveFrom: '2026-12-20', leaveTo: '2026-12-25', leaveDays: 6, status: 'Pending', createdAt: nowBn() }
+          ]
         };
       }
 
@@ -140,13 +209,15 @@
 
       function loadLocalState() {
         try {
+          const base = createDefaultState();
           const raw = localStorage.getItem(STORAGE_KEY);
-          const base = defaultState();
           if (raw) Object.assign(base, JSON.parse(raw));
-          const sess = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+          const sess = sessionStorage.getItem(SESSION_STORAGE_KEY) || localStorage.getItem(SESSION_STORAGE_KEY);
           if (sess) base.session = JSON.parse(sess);
           return base;
-        } catch { return defaultState(); }
+        } catch {
+          return createDefaultState();
+        }
       }
 
       function saveLocalState() {
@@ -155,32 +226,86 @@
           delete copy.session;
           localStorage.setItem(STORAGE_KEY, JSON.stringify(copy));
           if (state.session) {
-            sessionStorage.setItem(SESSION_KEY, JSON.stringify(state.session));
-            localStorage.setItem(SESSION_KEY, JSON.stringify(state.session));
+            sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(state.session));
+            localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(state.session));
           }
         } catch {}
+      }
+
+      function showToast(message, type = 'info') {
+        const container = document.getElementById('toastContainer');
+        if (!container) return;
+        const colors = {
+          success: 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200',
+          error: 'bg-rose-950/95 border-rose-500/50 text-rose-200',
+          info: 'bg-slate-900/95 border-sky-500/50 text-sky-200'
+        };
+        const el = document.createElement('div');
+        el.className = `toast-anim border rounded-xl px-4 py-2.5 text-sm shadow-xl ${colors[type] || colors.info}`;
+        el.textContent = message;
+        container.appendChild(el);
+        setTimeout(() => el.remove(), 3600);
+      }
+
+      function calcLeaveDays(fromStr, toStr) {
+        if (!fromStr || !toStr) return 0;
+        const d1 = new Date(fromStr + 'T00:00:00');
+        const d2 = new Date(toStr + 'T00:00:00');
+        if (Number.isNaN(d1.getTime()) || Number.isNaN(d2.getTime())) return 0;
+        const diff = Math.round((d2 - d1) / 86400000) + 1;
+        return diff > 0 ? diff : 0;
+      }
+
+      function formatSoldierLabel(s) {
+        const rank = String(s?.rank || '').trim();
+        const name = String(s?.name || '').trim();
+        const full = name.startsWith(rank) && rank ? name : `${rank} ${name}`.trim();
+        return `${full || s?.id || ''} (${s?.armyNo || s?.id || '-'})`.trim();
+      }
+
+      function buildAttendanceWhatsappSheet(dateKey) {
+        const dayMap = state.attendance[dateKey] || {};
+        const presentList = [];
+        const leaveList = [];
+        const absentList = [];
+
+        (state.soldiers || []).forEach((s) => {
+          const status = dayMap[s.id] || 'উপস্থিত';
+          const label = formatSoldierLabel(s);
+          if (status === 'ছুটি') {
+            const leaveInfo = (s.leaveFrom && s.leaveTo)
+              ? `${s.leaveFrom} থেকে ${s.leaveTo} (${s.leaveDays || calcLeaveDays(s.leaveFrom, s.leaveTo)} দিন)`
+              : 'ছুটিতে';
+            leaveList.push(`${label} - ${leaveInfo}`);
+          } else if (status === 'অনুপস্থিত') {
+            absentList.push(label);
+          } else {
+            presentList.push(label);
+          }
+        });
+
+        return [
+          `*37 ST Battalion RP Section - হাজিরা (${dateKey})*`,
+          `উপস্থিত (${presentList.length}): ${presentList.join(', ') || 'নেই'}`,
+          `ছুটি (${leaveList.length}): ${leaveList.join(', ') || 'নেই'}`,
+          `অনুপস্থিত (${absentList.length}): ${absentList.join(', ') || 'নেই'}`
+        ].join('\n');
       }
 
       // ---------------- Ringtone Manager ----------------
       function getRingtonePref() {
         try { return localStorage.getItem(RINGTONE_PREF_KEY) || 'classic'; } catch { return 'classic'; }
       }
-
       function setRingtonePref(mode) {
         try { localStorage.setItem(RINGTONE_PREF_KEY, mode); } catch {}
       }
-
       function hasCustomRingtone() {
         try { return Boolean(localStorage.getItem(CUSTOM_RINGTONE_KEY)); } catch { return false; }
       }
-
       function stopRingTone() {
         if (ringLoopTimer) { clearInterval(ringLoopTimer); ringLoopTimer = null; }
-        if (customAudioEl) {
-          try { customAudioEl.pause(); customAudioEl.currentTime = 0; } catch {}
-        }
+        if (customAudioEl) { try { customAudioEl.pause(); customAudioEl.currentTime = 0; } catch {} }
       }
-
       function playSingleRingPattern(mode) {
         if (mode === 'silent') return;
         if (mode === 'custom') {
@@ -222,7 +347,6 @@
           setTimeout(() => ctx.close().catch(() => {}), 900);
         } catch {}
       }
-
       function startRingLoop() {
         stopRingTone();
         const mode = getRingtonePref();
@@ -243,7 +367,6 @@
         if (!res.ok) throw new Error('Firebase GET failed');
         return res.json();
       }
-
       async function fbPut(path, data) {
         const res = await fetch(`${FIREBASE_DB_BASE_URL}/${path}.json`, {
           method: 'PUT',
@@ -253,7 +376,6 @@
         if (!res.ok) throw new Error('Firebase PUT failed');
         return res.json();
       }
-
       async function fbPatch(path, data) {
         const res = await fetch(`${FIREBASE_DB_BASE_URL}/${path}.json`, {
           method: 'PATCH',
@@ -278,46 +400,28 @@
             const keepSession = state.session;
             const keepTab = state.activeTab;
             const keepTarget = state.selectedChatTarget;
-            const keepFilter = state.directoryFilter;
-            state = {
-              ...defaultState(),
-              ...cloud,
-              session: keepSession,
-              activeTab: keepTab,
-              selectedChatTarget: keepTarget,
-              directoryFilter: keepFilter
-            };
+            state = { ...createDefaultState(), ...cloud, session: keepSession, activeTab: keepTab, selectedChatTarget: keepTarget };
             saveLocalState();
             render();
           }
         } catch {}
       }
 
-      // ---------------- Unified Directory Helpers ----------------
-      function getMyUserId() {
-        return state.session?.id || state.session?.role || '';
-      }
-
+      // ---------------- Directory & WebRTC Audio Call ----------------
+      function getMyUserId() { return state.session?.id || state.session?.role || ''; }
       function getCallableUsers() {
-        const soldierUsers = (state.soldiers || []).map(s => ({
-          id: s.id,
-          rank: s.rank || 'ইউজার',
-          name: s.name || s.id,
-          status: s.status || 'অন ডিউটি',
-          group: 'soldier'
+        const soldiers = (state.soldiers || []).map(s => ({
+          id: s.id, rank: s.rank || 'ইউজার', name: s.name || s.id, status: s.status || 'অন ডিউটি', group: 'soldier'
         }));
-        const existingIds = new Set(soldierUsers.map(u => u.id));
-        const extraCommands = COMMAND_ROLES.filter(c => !existingIds.has(c.id));
-        return [...extraCommands, ...soldierUsers];
+        const ids = new Set(soldiers.map(u => u.id));
+        return [...COMMAND_ROLES.filter(c => !ids.has(c.id)), ...soldiers];
       }
-
       function getUserLabel(userId) {
         if (userId === 'ALL') return 'সকল ইউজার (গ্রুপ)';
         const u = getCallableUsers().find(x => x.id === userId);
         return u ? `${u.rank} ${u.name} (${u.id})` : userId;
       }
 
-      // ---------------- WebRTC Audio Call Engine ----------------
       async function setupLocalAudio() {
         if (localStream) return localStream;
         localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -326,22 +430,16 @@
 
       function createPeerConnection(callId) {
         const connection = new RTCPeerConnection(RTC_CONFIG);
-        if (localStream) {
-          localStream.getTracks().forEach(track => connection.addTrack(track, localStream));
-        }
+        if (localStream) localStream.getTracks().forEach(t => connection.addTrack(t, localStream));
         connection.ontrack = (e) => {
           const audioEl = document.getElementById('remoteAudio');
-          if (audioEl && e.streams[0]) {
-            audioEl.srcObject = e.streams[0];
-            audioEl.play().catch(() => {});
-          }
+          if (audioEl && e.streams[0]) { audioEl.srcObject = e.streams[0]; audioEl.play().catch(() => {}); }
         };
         connection.onicecandidate = async (e) => {
           if (e.candidate) {
             const key = `${getMyUserId()}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
             await fbPut(`rooms/${LOCKED_ROOM_ID}/calls/${callId}/candidates/${key}`, {
-              from: getMyUserId(),
-              candidate: e.candidate.toJSON()
+              from: getMyUserId(), candidate: e.candidate.toJSON()
             }).catch(() => {});
           }
         };
@@ -357,37 +455,20 @@
       async function startAudioCall(targetUserId) {
         const me = getMyUserId();
         if (!me) return showToast('আগে লগইন করুন।', 'error');
-        if (!targetUserId || targetUserId === 'ALL' || targetUserId === me) {
-          return showToast('কল করার জন্য অন্য ইউজার নির্বাচন করুন।', 'error');
-        }
+        if (!targetUserId || targetUserId === 'ALL' || targetUserId === me) return showToast('অন্য ইউজার নির্বাচন করুন।', 'error');
         if (activeCall || isCallingBusy) return showToast('ইতোমধ্যে একটি কল চালু আছে।', 'info');
-
         isCallingBusy = true;
         try {
           await setupLocalAudio();
           const callId = `call_${Date.now()}_${encodeURIComponent(me)}_to_${encodeURIComponent(targetUserId)}`;
-          activeCall = {
-            callId,
-            peerId: targetUserId,
-            peerName: getUserLabel(targetUserId),
-            direction: 'outgoing',
-            status: 'calling',
-            muted: false
-          };
+          activeCall = { callId, peerId: targetUserId, peerName: getUserLabel(targetUserId), direction: 'outgoing', status: 'calling', muted: false };
           renderCallOverlay();
-
           pc = createPeerConnection(callId);
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
-
           await fbPut(`rooms/${LOCKED_ROOM_ID}/calls/${callId}`, {
-            id: callId,
-            callerId: me,
-            callerName: state.session.name || me,
-            calleeId: targetUserId,
-            status: 'ringing',
-            offer: offer.toJSON(),
-            createdAt: Date.now()
+            id: callId, callerId: me, callerName: state.session.name || me, calleeId: targetUserId,
+            status: 'ringing', offer: offer.toJSON(), createdAt: Date.now()
           });
           showToast(`${getUserLabel(targetUserId)}-কে কল করা হচ্ছে...`, 'info');
         } catch {
@@ -405,16 +486,11 @@
           await setupLocalAudio();
           const callData = await fbGet(`rooms/${LOCKED_ROOM_ID}/calls/${activeCall.callId}`);
           if (!callData || !callData.offer) return cleanupCall(false);
-
           pc = createPeerConnection(activeCall.callId);
           await pc.setRemoteDescription(new RTCSessionDescription(callData.offer));
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
-
-          await fbPatch(`rooms/${LOCKED_ROOM_ID}/calls/${activeCall.callId}`, {
-            status: 'connected',
-            answer: answer.toJSON()
-          });
+          await fbPatch(`rooms/${LOCKED_ROOM_ID}/calls/${activeCall.callId}`, { status: 'connected', answer: answer.toJSON() });
           activeCall.status = 'connected';
           renderCallOverlay();
         } catch {
@@ -458,33 +534,17 @@
           const calls = await fbGet(`rooms/${LOCKED_ROOM_ID}/calls`);
           if (!calls || typeof calls !== 'object') return;
           const entries = Object.values(calls).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-
           if (!activeCall) {
-            const incoming = entries.find(c =>
-              c.calleeId === me &&
-              c.status === 'ringing' &&
-              (Date.now() - (c.createdAt || 0)) < 60000
-            );
+            const incoming = entries.find(c => c.calleeId === me && c.status === 'ringing' && (Date.now() - (c.createdAt || 0)) < 60000);
             if (incoming) {
-              activeCall = {
-                callId: incoming.id,
-                peerId: incoming.callerId,
-                peerName: incoming.callerName || getUserLabel(incoming.callerId),
-                direction: 'incoming',
-                status: 'ringing',
-                muted: false
-              };
+              activeCall = { callId: incoming.id, peerId: incoming.callerId, peerName: incoming.callerName || getUserLabel(incoming.callerId), direction: 'incoming', status: 'ringing', muted: false };
               startRingLoop();
               renderCallOverlay();
             }
           }
-
           if (activeCall && calls[activeCall.callId]) {
             const c = calls[activeCall.callId];
-            if (c.status === 'ended' || c.status === 'rejected') {
-              cleanupCall(true);
-              return;
-            }
+            if (c.status === 'ended' || c.status === 'rejected') { cleanupCall(true); return; }
             if (activeCall.direction === 'outgoing' && c.answer && pc && !pc.currentRemoteDescription) {
               await pc.setRemoteDescription(new RTCSessionDescription(c.answer));
               activeCall.status = 'connected';
@@ -504,15 +564,8 @@
 
       function renderCallOverlay() {
         let overlay = document.getElementById('callOverlay');
-        if (!activeCall) {
-          if (overlay) overlay.remove();
-          return;
-        }
-        if (!overlay) {
-          overlay = document.createElement('div');
-          overlay.id = 'callOverlay';
-          document.body.appendChild(overlay);
-        }
+        if (!activeCall) { if (overlay) overlay.remove(); return; }
+        if (!overlay) { overlay = document.createElement('div'); overlay.id = 'callOverlay'; document.body.appendChild(overlay); }
         const isIncomingRing = activeCall.direction === 'incoming' && activeCall.status === 'ringing';
         overlay.className = 'fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4';
         overlay.innerHTML = `
@@ -539,7 +592,7 @@
         document.getElementById('endCallBtn')?.addEventListener('click', () => endCall(true));
       }
 
-      // ---------------- UI Render ----------------
+      // ---------------- Render ----------------
       function render() {
         const app = document.getElementById('app');
         document.body.classList.toggle('theme-olive', state.theme === 'olive');
@@ -548,21 +601,21 @@
           app.innerHTML = `
             <div class="flex-1 flex items-center justify-center p-4">
               <form id="loginForm" class="glass-card max-w-md w-full p-6 space-y-4">
-                <h1 class="text-xl font-bold text-white">37 ST Battalion RP Section</h1>
-                <p class="text-xs text-slate-400">অ্যাডমিন, টু আইসি, এনসিও ও সব সৈনিককে মেসেজ ও অডিও কল করতে লগইন করুন</p>
+                <h1 class="text-xl font-bold text-white">${escapeHtml(state.settings.portalTitle)}</h1>
+                <p class="text-xs text-slate-400">${escapeHtml(state.settings.unitSubtitle)}</p>
                 <select id="loginRole" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white">
-                  <option value="আরপি">আরপি / ইউজার (ID দিয়ে)</option>
+                  <option value="আরপি">আরপি / সৈনিক (ID দিয়ে)</option>
                   <option value="আরপি এনসিও">আরপি এনসিও</option>
                   <option value="আরপি টু আইসি">আরপি টু আইসি</option>
                   <option value="অ্যাডমিন">অ্যাডমিন</option>
                 </select>
-                <input id="loginId" placeholder="User / Soldier ID (যেমন: RP-3701)" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white" />
-                <input id="loginPin" type="password" placeholder="PIN / Password (RP: 1111, Admin: admin37)" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white" required />
+                <input id="loginId" placeholder="Soldier ID (যেমন: RP-3701)" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white" />
+                <input id="loginPin" type="password" placeholder="PIN / Password" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white" required />
                 <button type="submit" class="w-full accent-btn rounded-xl py-2.5 font-semibold">লগইন</button>
               </form>
             </div>
           `;
-          document.getElementById('loginForm').addEventListener('submit', (e) => {
+          document.getElementById('loginForm').onsubmit = (e) => {
             e.preventDefault();
             const role = document.getElementById('loginRole').value;
             const id = document.getElementById('loginId').value.trim();
@@ -572,35 +625,28 @@
               if (!s) return showToast('ভুল ID বা PIN', 'error');
               state.session = { id: s.id, name: `${s.rank} ${s.name}`, role: s.role || 'আরপি' };
             } else {
-              const passMap = { 'অ্যাডমিন': 'admin37', 'আরপি টু আইসি': '2ic37', 'আরপি এনসিও': 'nco37' };
-              if (passMap[role] !== pin) return showToast('ভুল পাসওয়ার্ড', 'error');
+              const pass = state.settings.passwords?.[role];
+              if (pass !== pin) return showToast('ভুল পাসওয়ার্ড', 'error');
               state.session = { id: role, name: role, role };
             }
             saveLocalState();
             render();
-          });
+          };
           return;
         }
 
         const me = getMyUserId();
-        const isCommand = ['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].includes(state.session.role);
-        const allowedTabs = ROLE_PERMISSIONS[state.session.role] || ['messages', 'soldiers'];
-        if (!allowedTabs.includes(state.activeTab)) state.activeTab = 'messages';
+        const allowedTabs = ROLE_PERMISSIONS[state.session.role] || ['home', 'messages'];
+        if (!allowedTabs.includes(state.activeTab)) state.activeTab = 'home';
 
         const callableUsers = getCallableUsers().filter(u => u.id !== me);
-        const filteredUsers = callableUsers.filter(u => {
-          if (state.directoryFilter === 'ALL') return true;
-          return u.group === state.directoryFilter;
-        });
-
-        const visibleMessages = state.messages.filter(m =>
-          !m.toUserId || m.toUserId === 'ALL' || m.toUserId === me || m.senderId === me
-        );
+        const filteredUsers = callableUsers.filter(u => state.directoryFilter === 'ALL' || u.group === state.directoryFilter);
+        const visibleMessages = (state.messages || []).filter(m => !m.toUserId || m.toUserId === 'ALL' || m.toUserId === me || m.senderId === me);
 
         app.innerHTML = `
-          <header class="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+          <header class="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur px-4 py-3 flex flex-wrap items-center justify-between gap-2 no-print">
             <div>
-              <h1 class="font-bold text-white text-base">37 ST Battalion RP Section</h1>
+              <h1 class="font-bold text-white text-base">${escapeHtml(state.settings.portalTitle)}</h1>
               <p class="text-xs text-slate-400">${escapeHtml(state.session.name)} (${escapeHtml(state.session.role)})</p>
             </div>
             <div class="flex items-center gap-2">
@@ -609,16 +655,12 @@
             </div>
           </header>
 
-          <nav class="flex gap-2 px-4 py-2 border-b border-slate-800/80 overflow-x-auto">
-            ${allowedTabs.map(t => `
-              <button type="button" data-tab="${t}" class="px-3 py-1.5 rounded-xl text-xs font-semibold ${state.activeTab === t ? 'accent-btn' : 'bg-slate-900 text-slate-300'}">
-                ${t === 'messages' ? 'মেসেজ ও অডিও কল' : t === 'soldiers' ? 'ইউজার ও সৈনিক যোগ' : 'হাজিরা'}
-              </button>
-            `).join('')}
+          <nav class="flex gap-2 px-4 py-2 border-b border-slate-800/80 overflow-x-auto no-print">
+            ${allowedTabs.map(t => `<button type="button" data-tab="${t}" class="px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${state.activeTab === t ? 'accent-btn' : 'bg-slate-900 text-slate-300'}">${TAB_LABELS[t]}</button>`).join('')}
           </nav>
 
           <main class="flex-1 p-4 max-w-6xl w-full mx-auto space-y-4">
-            <div class="glass-card p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="glass-card p-3 flex flex-wrap items-center justify-between gap-2 text-xs no-print">
               <div class="flex flex-wrap items-center gap-2">
                 <span class="font-semibold text-sky-300">🔔 ইনকামিং রিংটোন:</span>
                 <select id="ringtoneSelect" class="surface-input border border-slate-700 rounded-lg px-2.5 py-1.5 text-white">
@@ -632,21 +674,40 @@
                   📁 অডিও ফাইল
                   <input id="ringtoneFileInput" type="file" accept="audio/*" class="hidden" />
                 </label>
-                <button type="button" id="testRingtoneBtn" class="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold">
-                  ▶ টেস্ট
-                </button>
+                <button type="button" id="testRingtoneBtn" class="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold">▶ টেস্ট</button>
               </div>
-              <span class="text-slate-400">কমান্ড ও সব সৈনিক কলযোগ্য</span>
+              <span class="text-slate-400">অ্যাডমিন, টু আইসি, এনসিও ও সব সৈনিক কলযোগ্য</span>
             </div>
 
-            ${state.activeTab === 'soldiers' && isCommand ? `
-              <form id="addUserForm" class="glass-card p-4 grid grid-cols-1 sm:grid-cols-5 gap-2">
-                <input id="newUserId" placeholder="ID (যেমন: RP-3704)" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" required />
-                <input id="newUserRank" placeholder="র‍্যাংক (যেমন: সৈনিক)" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" required />
-                <input id="newUserName" placeholder="নাম" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" required />
-                <input id="newUserPin" placeholder="PIN (যেমন: 4444)" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" required />
-                <button type="submit" class="accent-btn rounded-xl px-4 py-2 text-sm font-semibold">+ ইউজার যোগ</button>
-              </form>
+            ${state.activeTab === 'home' ? `
+              <section class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div class="glass-card p-4"><div class="text-xs text-slate-400">সৈনিক</div><div class="text-2xl font-bold text-sky-300">${state.soldiers.length}</div></div>
+                <div class="glass-card p-4"><div class="text-xs text-slate-400">ডিউটি</div><div class="text-2xl font-bold text-emerald-300">${state.dutyList.length}</div></div>
+                <div class="glass-card p-4"><div class="text-xs text-slate-400">আদেশ</div><div class="text-2xl font-bold text-amber-300">${state.todaysOrders.length}</div></div>
+                <div class="glass-card p-4"><div class="text-xs text-slate-400">রিকোয়েস্ট</div><div class="text-2xl font-bold text-rose-300">${state.requests.length}</div></div>
+              </section>
+            ` : ''}
+
+            ${state.activeTab === 'attendance' ? `
+              <section class="glass-card p-4 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <h2 class="font-bold text-white">হাজিরা (${escapeHtml(state.attendanceDate)})</h2>
+                  <button type="button" id="copyWaSheetBtn" class="px-3 py-1.5 rounded-xl text-xs bg-emerald-700 text-white font-semibold">WhatsApp হাজিরা কপি</button>
+                </div>
+                <div class="space-y-2">
+                  ${state.soldiers.map(s => {
+                    const cur = state.attendance[state.attendanceDate]?.[s.id] || 'উপস্থিত';
+                    return `<div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/70 border border-slate-800">
+                      <span class="text-sm text-white">${escapeHtml(formatSoldierLabel(s))}</span>
+                      <select data-att-soldier="${escapeHtml(s.id)}" class="surface-input border border-slate-700 rounded-lg px-2 py-1 text-xs text-white">
+                        <option value="উপস্থিত" ${cur === 'উপস্থিত' ? 'selected' : ''}>উপস্থিত</option>
+                        <option value="ছুটি" ${cur === 'ছুটি' ? 'selected' : ''}>ছুটি</option>
+                        <option value="অনুপস্থিত" ${cur === 'অনুপস্থিত' ? 'selected' : ''}>অনুপস্থিত</option>
+                      </select>
+                    </div>`;
+                  }).join('')}
+                </div>
+              </section>
             ` : ''}
 
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -659,38 +720,29 @@
                     <button type="button" data-dir-filter="soldier" class="px-2 py-1 rounded ${state.directoryFilter === 'soldier' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300'}">সৈনিক</button>
                   </div>
                 </div>
-                <button type="button" data-chat-target="ALL" class="w-full text-left px-3 py-2 rounded-xl text-sm ${state.selectedChatTarget === 'ALL' ? 'bg-sky-600 text-white' : 'bg-slate-900/70 text-slate-200'}">
-                  📢 সকল ইউজার (গ্রুপ চ্যাট)
-                </button>
-                <div class="space-y-2 max-h-[380px] overflow-y-auto scroll-thin">
+                <button type="button" data-chat-target="ALL" class="w-full text-left px-3 py-2 rounded-xl text-sm ${state.selectedChatTarget === 'ALL' ? 'bg-sky-600 text-white' : 'bg-slate-900/70 text-slate-200'}">📢 সকল ইউজার (গ্রুপ চ্যাট)</button>
+                <div class="space-y-2 max-h-[360px] overflow-y-auto scroll-thin">
                   ${filteredUsers.map(u => `
                     <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-900/70 border border-slate-800">
                       <button type="button" data-chat-target="${escapeHtml(u.id)}" class="text-left min-w-0 flex-1">
                         <div class="text-sm font-semibold text-white truncate">${escapeHtml(u.rank)} ${escapeHtml(u.name)}</div>
                         <div class="text-[11px] text-slate-400">${escapeHtml(u.id)} • ${escapeHtml(u.status)}</div>
                       </button>
-                      <button type="button" data-call-user="${escapeHtml(u.id)}" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0">
-                        📞 কল
-                      </button>
+                      <button type="button" data-call-user="${escapeHtml(u.id)}" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0">📞 কল</button>
                     </div>
                   `).join('')}
                 </div>
               </aside>
 
-              <section class="lg:col-span-8 glass-card p-4 flex flex-col gap-3 min-h-[460px]">
+              <section class="lg:col-span-8 glass-card p-4 flex flex-col gap-3 min-h-[420px]">
                 <div class="flex items-center justify-between border-b border-slate-800 pb-2">
                   <div>
                     <h2 class="font-bold text-white text-sm">${escapeHtml(getUserLabel(state.selectedChatTarget))}</h2>
                     <p class="text-xs text-slate-400">রিয়েল-টাইম মেসেজ ও ইন-অ্যাপ অডিও কল</p>
                   </div>
-                  ${state.selectedChatTarget !== 'ALL' && state.selectedChatTarget !== me ? `
-                    <button type="button" data-call-user="${escapeHtml(state.selectedChatTarget)}" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">
-                      📞 অডিও কল শুরু করুন
-                    </button>
-                  ` : ''}
+                  ${state.selectedChatTarget !== 'ALL' && state.selectedChatTarget !== me ? `<button type="button" data-call-user="${escapeHtml(state.selectedChatTarget)}" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">📞 অডিও কল</button>` : ''}
                 </div>
-
-                <div class="flex-1 overflow-y-auto scroll-thin space-y-2 max-h-[340px]">
+                <div class="flex-1 overflow-y-auto scroll-thin space-y-2 max-h-[300px]">
                   ${visibleMessages.map(m => `
                     <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800">
                       <div class="flex justify-between text-xs text-slate-400">
@@ -701,7 +753,6 @@
                     </div>
                   `).join('')}
                 </div>
-
                 <form id="msgForm" class="flex gap-2 pt-2 border-t border-slate-800">
                   <input id="msgInput" placeholder="মেসেজ লিখুন..." class="flex-1 surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" required />
                   <button type="submit" class="accent-btn px-4 py-2 rounded-xl text-sm font-semibold">পাঠান</button>
@@ -736,72 +787,62 @@
         }
         document.getElementById('testRingtoneBtn')?.addEventListener('click', () => playSingleRingPattern(getRingtonePref()));
 
-        document.getElementById('addUserForm')?.addEventListener('submit', async (e) => {
-          e.preventDefault();
-          const id = document.getElementById('newUserId').value.trim();
-          const rank = document.getElementById('newUserRank').value.trim();
-          const name = document.getElementById('newUserName').value.trim();
-          const pin = document.getElementById('newUserPin').value.trim();
-          if (!id || !name || !pin) return;
-          if (state.soldiers.some(s => s.id === id)) return showToast('এই ID ইতোমধ্যে আছে।', 'error');
-          state.soldiers.push({ id, armyNo: id, rank, name, pin, phone: '', role: 'আরপি', status: 'অন ডিউটি' });
-          saveLocalState();
-          render();
-          await syncCloudState(true);
-          showToast('নতুন ইউজার যোগ হয়েছে।', 'success');
+        document.querySelectorAll('[data-att-soldier]').forEach(sel => {
+          sel.onchange = async () => {
+            const sid = sel.dataset.attSoldier;
+            if (!state.attendance[state.attendanceDate]) state.attendance[state.attendanceDate] = {};
+            state.attendance[state.attendanceDate][sid] = sel.value;
+            saveLocalState();
+            await syncCloudState(true);
+            showToast('হাজিরা আপডেট হয়েছে।', 'success');
+          };
         });
 
-        document.querySelectorAll('[data-dir-filter]').forEach(btn => {
-          btn.onclick = () => { state.directoryFilter = btn.dataset.dirFilter; render(); };
+        document.getElementById('copyWaSheetBtn')?.addEventListener('click', async () => {
+          const text = buildAttendanceWhatsappSheet(state.attendanceDate);
+          try { await navigator.clipboard.writeText(text); showToast('WhatsApp হাজিরা কপি হয়েছে।', 'success'); }
+          catch { showToast('কপি করা যায়নি।', 'error'); }
         });
-        document.getElementById('themeBtn').onclick = () => {
-          state.theme = state.theme === 'olive' ? 'slate' : 'olive';
-          saveLocalState();
-          render();
-        };
-        document.getElementById('logoutBtn').onclick = () => {
+
+        document.querySelectorAll('[data-dir-filter]').forEach(btn => { btn.onclick = () => { state.directoryFilter = btn.dataset.dirFilter; render(); }; });
+        document.getElementById('themeBtn')?.addEventListener('click', () => { state.theme = state.theme === 'olive' ? 'slate' : 'olive'; saveLocalState(); render(); });
+        document.getElementById('logoutBtn')?.addEventListener('click', () => {
           endCall(true);
           state.session = null;
-          sessionStorage.removeItem(SESSION_KEY);
-          localStorage.removeItem(SESSION_KEY);
+          sessionStorage.removeItem(SESSION_STORAGE_KEY);
+          localStorage.removeItem(SESSION_STORAGE_KEY);
           render();
-        };
-        document.querySelectorAll('[data-tab]').forEach(btn => {
-          btn.onclick = () => { state.activeTab = btn.dataset.tab; render(); };
         });
-        document.querySelectorAll('[data-chat-target]').forEach(btn => {
-          btn.onclick = () => { state.selectedChatTarget = btn.dataset.chatTarget; render(); };
-        });
-        document.querySelectorAll('[data-call-user]').forEach(btn => {
-          btn.onclick = () => startAudioCall(btn.dataset.callUser);
-        });
-        document.getElementById('msgForm').onsubmit = async (e) => {
+        document.querySelectorAll('[data-tab]').forEach(btn => { btn.onclick = () => { state.activeTab = btn.dataset.tab; render(); }; });
+        document.querySelectorAll('[data-chat-target]').forEach(btn => { btn.onclick = () => { state.selectedChatTarget = btn.dataset.chatTarget; render(); }; });
+        document.querySelectorAll('[data-call-user]').forEach(btn => { btn.onclick = () => startAudioCall(btn.dataset.callUser); });
+
+        document.getElementById('msgForm')?.addEventListener('submit', async (e) => {
           e.preventDefault();
           const input = document.getElementById('msgInput');
           const text = input.value.trim();
           if (!text) return;
           state.messages.push({
-            id: `M-${Date.now()}`,
-            sender: state.session.name,
-            senderId: me,
-            toUserId: state.selectedChatTarget || 'ALL',
-            role: state.session.role,
-            text,
-            createdAt: nowBn()
+            id: `M-${Date.now()}`, sender: state.session.name, senderId: me,
+            toUserId: state.selectedChatTarget || 'ALL', role: state.session.role, text, createdAt: nowBn()
           });
           input.value = '';
           saveLocalState();
           render();
           await syncCloudState(true);
-        };
+        });
       }
+
+      window.addEventListener('scroll', () => {
+        try { localStorage.setItem(NAV_SCROLL_KEY, String(window.scrollY || 0)); } catch {}
+      }, { passive: true });
 
       render();
       syncCloudState(false);
       setInterval(() => {
         syncCloudState(false);
         pollCalls();
-      }, SYNC_MS);
+      }, CLOUD_SYNC_INTERVAL_MS);
     })();
   </script>
 </body>
