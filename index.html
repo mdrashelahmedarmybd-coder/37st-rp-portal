@@ -69,7 +69,7 @@
         color: #0f172a !important;
         padding-bottom: 0 !important;
       }
-      .no-print, #toastContainer, #lightboxModal, #leaveDetailsModal { display: none !important; }
+      .no-print, #toastContainer, #lightboxModal, #leaveDetailsModal, #approveRequestModal { display: none !important; }
       .print-only { display: block !important; }
       .glass-card {
         background: #ffffff !important;
@@ -152,6 +152,10 @@
         return new Date().toLocaleString('bn-BD');
       }
 
+      function todayIso() {
+        return new Date().toISOString().slice(0, 10);
+      }
+
       function createDefaultState() {
         return {
           roomId: LOCKED_ROOM_ID,
@@ -170,7 +174,7 @@
           session: null,
           activeTab: 'home',
           adminSubTab: 'ids',
-          attendanceDate: new Date().toISOString().slice(0, 10),
+          attendanceDate: todayIso(),
           soldierSearch: '',
           editingSoldierId: null,
           homeDetailCard: null,
@@ -204,7 +208,7 @@
           ],
           attendance: {},
           requests: [
-            { id: 'REQ-1', soldierId: 'RP-3703', soldierName: 'সৈনিক সালাম', type: 'জরুরি ছুটি', reason: 'পারিবারিক জরুরি কাজ', status: 'Pending', createdAt: nowBn() }
+            { id: 'REQ-1', soldierId: 'RP-3703', soldierName: 'সৈনিক সালাম', type: 'জরুরি ছুটি', reason: 'পারিবারিক জরুরি কাজ', leaveFrom: '2026-12-20', leaveTo: '2026-12-25', leaveDays: 6, status: 'Pending', createdAt: nowBn() }
           ],
           syncLogs: []
         };
@@ -245,7 +249,7 @@
 
       function isModalOrLoginActive() {
         if (!state.session) return true;
-        if (leaveModalSoldierId) return true;
+        if (leaveModalSoldierId || approveRequestModalId) return true;
         const lightbox = document.getElementById('lightboxModal');
         if (lightbox && !lightbox.classList.contains('hidden')) return true;
         return false;
@@ -375,6 +379,12 @@
         return `${s.leaveFrom} থেকে ${s.leaveTo} পর্যন্ত (${days} দিন)`;
       }
 
+      function formatRequestStatusLabel(status) {
+        if (status === 'Approved' || status === 'অনুমোদিত') return 'অনুমোদিত';
+        if (status === 'Rejected' || status === 'বাতিল') return 'বাতিল';
+        return 'Pending';
+      }
+
       function readActiveTabStorage() {
         try {
           const urlTab = new URL(window.location.href).searchParams.get('tab');
@@ -498,6 +508,7 @@
       let pendingMessagePhotoData = '';
       let lightboxFilename = 'rp-photo.jpg';
       let leaveModalSoldierId = null;
+      let approveRequestModalId = null;
       let isFilePickerOpen = false;
       let isUnloadingPage = false;
       let autoLogoutTimer = null;
@@ -990,6 +1001,7 @@
         state.activeTab = 'home';
         state.editingSoldierId = null;
         leaveModalSoldierId = null;
+        approveRequestModalId = null;
         writeSessionStorage(null);
         writeActiveTabStorage('home');
         saveLocalState(false);
@@ -1271,7 +1283,7 @@
         const isAdmin = isAdminUser();
 
         if (tab === 'home') {
-          const pendingReqList = state.requests.filter(r => r.status === 'Pending');
+          const pendingReqList = state.requests.filter(r => formatRequestStatusLabel(r.status) === 'Pending');
           const pendingReq = pendingReqList.length;
           const onDutyCount = state.soldiers.filter(s => s.status === 'অন ডিউটি').length;
 
@@ -1553,10 +1565,63 @@
         }
 
         if (tab === 'requests') {
+          const defaultFrom = todayIso();
           return `
             <div class="space-y-4">
-              <form id="addRequestForm" class="glass-card p-4 grid sm:grid-cols-3 gap-2.5 no-print"><select name="type" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white"><option value="জরুরি ছুটি">জরুরি ছুটি</option><option value="পাস/বাইর">পাস/বাইর</option><option value="সরঞ্জাম">সরঞ্জাম</option></select><input name="reason" required placeholder="কারণ লিখুন" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><button type="submit" class="accent-btn rounded-xl px-4 py-2 text-sm font-semibold">রিকোয়েস্ট পাঠান</button></form>
-              <div class="space-y-2.5">${state.requests.map(r => `<div class="glass-card p-4 flex flex-wrap items-center justify-between gap-3"><div><div class="font-bold text-white">${escapeHtml(r.soldierName)} — <span class="text-amber-300">${escapeHtml(r.type)}</span></div><div class="text-sm text-slate-300">${escapeHtml(r.reason)}</div><div class="text-[11px] text-slate-500 mt-1">অবস্থা: ${escapeHtml(r.status)} • ${escapeHtml(r.createdAt)}</div></div><div class="flex flex-wrap items-center gap-2 no-print">${isCmd && r.status === 'Pending' ? `<button type="button" data-req-action="Approved" data-req-id="${escapeHtml(r.id)}" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg text-xs font-semibold">অনুমোদন</button><button type="button" data-req-action="Rejected" data-req-id="${escapeHtml(r.id)}" class="bg-rose-600 hover:bg-rose-500 text-white px-3 py-1.5 rounded-lg text-xs font-semibold">বাতিল</button>` : ''}${renderAdminDeleteBtn('data-del-request', r.id, 'ডিলিট')}</div></div>`).join('')}</div>
+              <form id="addRequestForm" class="glass-card p-4 space-y-3 no-print">
+                <div class="grid sm:grid-cols-4 gap-2.5">
+                  <select name="type" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white">
+                    <option value="জরুরি ছুটি">জরুরি ছুটি</option>
+                    <option value="পাস/বাইর">পাস/বাইর</option>
+                    <option value="সরঞ্জাম">সরঞ্জাম</option>
+                  </select>
+                  <input name="leaveFrom" id="reqLeaveFromInput" type="date" value="${defaultFrom}" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" title="কত তারিখ থেকে" />
+                  <input name="leaveTo" id="reqLeaveToInput" type="date" value="${defaultFrom}" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" title="কত তারিখ পর্যন্ত" />
+                  <button type="submit" class="accent-btn rounded-xl px-4 py-2 text-sm font-semibold">রিকোয়েস্ট পাঠান</button>
+                </div>
+                <div class="flex flex-wrap items-center gap-2.5">
+                  <input name="reason" required placeholder="কারণ লিখুন" class="flex-1 min-w-[200px] surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                  <span id="reqLeaveDaysPreview" class="text-xs text-emerald-300 font-semibold">মোট: ১ দিন</span>
+                </div>
+              </form>
+              <div class="space-y-2.5">
+                ${state.requests.map(r => {
+                  const statusLabel = formatRequestStatusLabel(r.status);
+                  const isApproved = statusLabel === 'অনুমোদিত';
+                  const isPending = statusLabel === 'Pending';
+                  const days = r.leaveDays || calcLeaveDays(r.leaveFrom, r.leaveTo);
+                  const leaveSummary = (r.leaveFrom && r.leaveTo)
+                    ? `${r.leaveFrom} থেকে ${r.leaveTo} পর্যন্ত (${days || 1} দিনের ছুটি)`
+                    : (days ? `${days} দিনের ছুটি` : '');
+                  return `
+                    <div class="glass-card p-4 flex flex-wrap items-start justify-between gap-3">
+                      <div class="space-y-1">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <span class="font-bold text-white">${escapeHtml(r.soldierName)}</span>
+                          <span class="text-amber-300 font-semibold text-sm">— ${escapeHtml(r.type)}</span>
+                          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold border ${isApproved ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300' : 'bg-amber-950/70 border-amber-500/40 text-amber-200'}">${escapeHtml(statusLabel)}</span>
+                        </div>
+                        <div class="text-sm text-slate-300">${escapeHtml(r.reason)}</div>
+                        ${isApproved ? `
+                          <div class="p-2.5 rounded-xl bg-emerald-950/50 border border-emerald-500/30 text-xs text-emerald-200 space-y-0.5">
+                            <div class="font-bold">অনুমোদিত ছুটি: ${escapeHtml(String(r.approvedDays || days || 1))} দিন</div>
+                            <div>মেয়াদ: ${escapeHtml(r.leaveFrom || '-')} থেকে ${escapeHtml(r.leaveTo || '-')} পর্যন্ত</div>
+                            ${r.approvedBy ? `<div class="text-emerald-300/80">অনুমোদনকারী: ${escapeHtml(r.approvedBy)}</div>` : ''}
+                          </div>
+                        ` : (leaveSummary ? `<div class="text-xs text-sky-300">আবেদিত মেয়াদ: ${escapeHtml(leaveSummary)}</div>` : '')}
+                        <div class="text-[11px] text-slate-500">${escapeHtml(r.createdAt)}</div>
+                      </div>
+                      <div class="flex flex-wrap items-center gap-2 no-print">
+                        ${isCmd && isPending ? `
+                          <button type="button" data-req-action="Approved" data-req-id="${escapeHtml(r.id)}" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg text-xs font-semibold">অনুমোদিত</button>
+                          <button type="button" data-req-action="Rejected" data-req-id="${escapeHtml(r.id)}" class="bg-rose-600 hover:bg-rose-500 text-white px-3 py-1.5 rounded-lg text-xs font-semibold">বাতিল</button>
+                        ` : ''}
+                        ${renderAdminDeleteBtn('data-del-request', r.id, 'ডিলিট')}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
             </div>
           `;
         }
@@ -1697,6 +1762,45 @@
             }).join('')}</nav>` : ''}
           </header>
           <main class="max-w-7xl w-full mx-auto px-4 py-5 flex-1">${renderTabContent()}</main>
+          ${approveRequestModalId ? (() => {
+            const req = state.requests.find(x => x.id === approveRequestModalId);
+            if (!req) return '';
+            const fromVal = req.leaveFrom || todayIso();
+            const toVal = req.leaveTo || fromVal;
+            const daysCount = calcLeaveDays(fromVal, toVal) || 1;
+            return `
+              <div id="approveRequestModal" class="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 no-print">
+                <div class="glass-card w-full max-w-md p-5 space-y-4 border border-emerald-500/40">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 class="text-base font-bold text-emerald-300">ছুটি অনুমোদন করুন</h3>
+                      <p class="text-xs text-slate-300 mt-0.5">${escapeHtml(req.soldierName)} — ${escapeHtml(req.type)}</p>
+                    </div>
+                    <button type="button" id="closeApproveModalBtn" class="text-slate-400 hover:text-white text-sm">✕</button>
+                  </div>
+                  <form id="approveRequestForm" data-approve-req-id="${escapeHtml(req.id)}" class="space-y-3">
+                    <div class="grid grid-cols-2 gap-3">
+                      <div>
+                        <label class="block text-xs text-slate-400 mb-1">কত তারিখ থেকে</label>
+                        <input id="approveFromInput" name="leaveFrom" type="date" value="${escapeHtml(fromVal)}" required class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                      </div>
+                      <div>
+                        <label class="block text-xs text-slate-400 mb-1">কত তারিখ পর্যন্ত</label>
+                        <input id="approveToInput" name="leaveTo" type="date" value="${escapeHtml(toVal)}" required class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                      </div>
+                    </div>
+                    <div id="approveDaysPreview" class="p-2.5 rounded-xl bg-emerald-950/50 border border-emerald-500/30 text-xs text-emerald-200 font-semibold">
+                      অনুমোদিত ছুটি: ${daysCount} দিন (${escapeHtml(fromVal)} থেকে ${escapeHtml(toVal)} পর্যন্ত)
+                    </div>
+                    <div class="flex justify-end gap-2 pt-1">
+                      <button type="button" id="cancelApproveModalBtn" class="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-xl text-xs">বাতিল</button>
+                      <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 rounded-xl text-xs font-semibold">অনুমোদিত করুন</button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            `;
+          })() : ''}
           ${leaveModalSoldierId ? (() => {
             const s = state.soldiers.find(x => x.id === leaveModalSoldierId);
             if (!s) return '';
@@ -1841,6 +1945,36 @@
         if (delMessage) { if (!requireAdminDelete('মেসেজ ডিলিট')) return; const id = delMessage.getAttribute('data-del-message'); mutateAndSync(() => { state.messages = state.messages.filter(m => m.id !== id); }, 'মেসেজ ডিলিট হয়েছে'); return; }
         const delRequest = target.closest('[data-del-request]');
         if (delRequest) { if (!requireAdminDelete('রিকোয়েস্ট ডিলিট')) return; const id = delRequest.getAttribute('data-del-request'); mutateAndSync(() => { state.requests = state.requests.filter(r => r.id !== id); }, 'রিকোয়েস্ট ডিলিট হয়েছে'); return; }
+
+        const reqActionBtn = target.closest('[data-req-action]');
+        if (reqActionBtn) {
+          const role = state.session?.role;
+          const isCmd = role === 'অ্যাডমিন' || role === 'আরপি টু আইসি' || role === 'আরপি এনসিও';
+          if (!isCmd) {
+            showToast('শুধুমাত্র কমান্ড বা অ্যাডমিন রিকোয়েস্ট অনুমোদন/বাতিল করতে পারবেন।', 'error');
+            return;
+          }
+          const action = reqActionBtn.getAttribute('data-req-action');
+          const reqId = reqActionBtn.getAttribute('data-req-id');
+          if (action === 'Rejected') {
+            mutateAndSync(() => {
+              state.requests = state.requests.filter(r => r.id !== reqId);
+            }, 'রিকোয়েস্ট বাতিল করা হয়েছে এবং অটো ডিলিট হয়েছে');
+            return;
+          }
+          if (action === 'Approved') {
+            approveRequestModalId = reqId;
+            render();
+            return;
+          }
+        }
+
+        if (target.closest('#closeApproveModalBtn') || target.closest('#cancelApproveModalBtn') || target.id === 'approveRequestModal') {
+          approveRequestModalId = null;
+          render();
+          return;
+        }
+
         const delAttSoldier = target.closest('[data-del-attendance-soldier]');
         if (delAttSoldier) { if (!requireAdminDelete('হাজিরা ডিলিট')) return; const sid = delAttSoldier.getAttribute('data-del-attendance-soldier'); const dk = state.attendanceDate; mutateAndSync(() => { if (state.attendance[dk]) { const copy = Object.assign({}, state.attendance[dk]); delete copy[sid]; state.attendance[dk] = copy; } }, 'সৈনিকের হাজিরা ডিলিট হয়েছে'); return; }
         const delAttDay = target.closest('[data-del-attendance-day]');
@@ -1873,6 +2007,19 @@
         if (target.id === 'loginRoleSelect') { const wrap = document.getElementById('rpSoldierPickerWrap'); if (wrap) wrap.classList.toggle('hidden', target.value !== 'আরপি'); }
         if (target.id === 'attendanceDateInput') { state.attendanceDate = target.value; render(); }
         if (target.id === 'leaveFromInput' || target.id === 'leaveToInput') { const f = document.getElementById('leaveFromInput')?.value; const t = document.getElementById('leaveToInput')?.value; const p = document.getElementById('leaveDaysPreview'); if (p) p.textContent = `মোট ছুটি: ${calcLeaveDays(f, t)} দিন`; }
+        if (target.id === 'reqLeaveFromInput' || target.id === 'reqLeaveToInput') {
+          const f = document.getElementById('reqLeaveFromInput')?.value;
+          const t = document.getElementById('reqLeaveToInput')?.value;
+          const p = document.getElementById('reqLeaveDaysPreview');
+          if (p) p.textContent = `মোট: ${calcLeaveDays(f, t) || 1} দিন`;
+        }
+        if (target.id === 'approveFromInput' || target.id === 'approveToInput') {
+          const f = document.getElementById('approveFromInput')?.value;
+          const t = document.getElementById('approveToInput')?.value;
+          const days = calcLeaveDays(f, t) || 1;
+          const p = document.getElementById('approveDaysPreview');
+          if (p) p.textContent = `অনুমোদিত ছুটি: ${days} দিন (${f || '-'} থেকে ${t || '-'} পর্যন্ত)`;
+        }
         if (target.id === 'rpDutyPhotoInput' && target.files?.[0]) {
           try {
             pendingDutyPhotoData = await compressImageFile(target.files[0], 1024, 0.78);
@@ -2095,9 +2242,58 @@
         }
         if (form.id === 'addRequestForm') {
           const fd = new FormData(form);
+          const leaveFrom = String(fd.get('leaveFrom') || todayIso());
+          const leaveTo = String(fd.get('leaveTo') || leaveFrom);
+          const leaveDays = calcLeaveDays(leaveFrom, leaveTo) || 1;
           const id = 'REQ-' + Date.now();
           seenNotifKeys.add('req-' + id);
-          mutateAndSync(() => { state.requests.unshift({ id, soldierId: state.session?.id || 'GUEST', soldierName: state.session?.name || 'অতিথি', type: String(fd.get('type') || ''), reason: String(fd.get('reason') || ''), status: 'Pending', createdAt: nowBn() }); }, 'রিকোয়েস্ট পাঠানো হয়েছে');
+          mutateAndSync(() => {
+            state.requests.unshift({
+              id,
+              soldierId: state.session?.id || 'GUEST',
+              soldierName: state.session?.name || 'অতিথি',
+              type: String(fd.get('type') || ''),
+              reason: String(fd.get('reason') || ''),
+              leaveFrom,
+              leaveTo,
+              leaveDays,
+              status: 'Pending',
+              createdAt: nowBn()
+            });
+          }, 'রিকোয়েস্ট পাঠানো হয়েছে');
+          return;
+        }
+        if (form.id === 'approveRequestForm') {
+          const reqId = form.getAttribute('data-approve-req-id');
+          const fd = new FormData(form);
+          const leaveFrom = String(fd.get('leaveFrom') || '');
+          const leaveTo = String(fd.get('leaveTo') || '');
+          const leaveDays = calcLeaveDays(leaveFrom, leaveTo);
+          if (leaveDays <= 0) {
+            showToast('শেষ তারিখ অবশ্যই শুরুর তারিখের সমান বা পরের হতে হবে।', 'error');
+            return;
+          }
+          mutateAndSync(() => {
+            const req = state.requests.find(x => x.id === reqId);
+            if (!req) return;
+            req.status = 'অনুমোদিত';
+            req.leaveFrom = leaveFrom;
+            req.leaveTo = leaveTo;
+            req.leaveDays = leaveDays;
+            req.approvedDays = leaveDays;
+            req.approvedBy = state.session?.name || 'অ্যাডমিন';
+            const soldier = state.soldiers.find(s => s.id === req.soldierId);
+            if (soldier) {
+              soldier.status = 'ছুটিতে';
+              soldier.leaveFrom = leaveFrom;
+              soldier.leaveTo = leaveTo;
+              soldier.leaveDays = leaveDays;
+            }
+            const dk = state.attendanceDate || todayIso();
+            seenNotifKeys.add(`att-${dk}:${req.soldierId}:ছুটি`);
+            state.attendance[dk] = Object.assign({}, state.attendance[dk], { [req.soldierId]: 'ছুটি' });
+            approveRequestModalId = null;
+          }, `ছুটি অনুমোদিত হয়েছে (${leaveDays} দিন: ${leaveFrom} থেকে ${leaveTo})`);
           return;
         }
         if (form.id === 'updatePasswordsForm') { const fd = new FormData(form); mutateAndSync(() => { ['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].forEach(r => { state.settings.passwords[r] = String(fd.get('pw_' + r) || state.settings.passwords[r]); }); }, 'পাসওয়ার্ড আপডেট হয়েছে'); return; }
