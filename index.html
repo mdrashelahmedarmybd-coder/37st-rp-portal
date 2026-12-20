@@ -1651,6 +1651,60 @@
     }, 500);
   })();
 </script>
+<script>
+  (function () {
+    let userIsTyping = false;
+    let savedDraftValue = '';
+    let savedDraftSelector = '';
 
+    // ইউজার কোনো ইনপুট বা টেক্সটবক্সে টাইপ করলে তা সংরক্ষণ করা
+    document.addEventListener('focusin', function (e) {
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) {
+        userIsTyping = true;
+      }
+    });
+
+    document.addEventListener('input', function (e) {
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
+        userIsTyping = true;
+        savedDraftValue = e.target.value;
+        savedDraftSelector = e.target.id ? '#' + e.target.id : (e.target.name ? `[name="${e.target.name}"]` : e.target.tagName.toLowerCase());
+      }
+    });
+
+    document.addEventListener('submit', function () {
+      userIsTyping = false;
+      savedDraftValue = '';
+      savedDraftSelector = '';
+    });
+
+    document.addEventListener('focusout', function () {
+      setTimeout(() => {
+        const active = document.activeElement;
+        if (!active || (active.tagName !== 'INPUT' && active.tagName !== 'TEXTAREA' && active.tagName !== 'SELECT')) {
+          userIsTyping = false;
+        }
+      }, 300);
+    });
+
+    // প্রতি ৩ সেকেন্ড পরপর রিলোড হলেও টাইপ করা লেখা ও ফোকাস ফিরিয়ে আনা
+    const appEl = document.getElementById('app');
+    if (appEl) {
+      const keepDraftObserver = new MutationObserver(() => {
+        if (userIsTyping && savedDraftSelector && savedDraftValue) {
+          const field = appEl.querySelector(savedDraftSelector);
+          if (field && field.value !== savedDraftValue) {
+            field.value = savedDraftValue;
+            field.focus();
+            try {
+              field.setSelectionRange(savedDraftValue.length, savedDraftValue.length);
+            } catch {}
+          }
+        }
+      });
+      keepDraftObserver.observe(appEl, { childList: true, subtree: true });
+    }
+  })();
+</script>
 </body>
 </html>
