@@ -463,7 +463,6 @@
         return false;
       }
 
-      // ---------------- Ringtone, Speaker/Earpiece, Recording & WebRTC Call Engine ----------------
       function getRingtonePref() {
         try { return localStorage.getItem(RINGTONE_PREF_KEY) || 'samsung'; } catch { return 'samsung'; }
       }
@@ -508,33 +507,28 @@
           };
 
           if (mode === 'samsung') {
-            const seq = [
+            [
               [587.33, 0.00, 0.24], [739.99, 0.20, 0.24], [880.00, 0.40, 0.28], [1174.66, 0.64, 0.40],
               [1046.50, 1.08, 0.24], [880.00, 1.32, 0.26], [987.77, 1.58, 0.30], [1174.66, 1.90, 0.65]
-            ];
-            seq.forEach(([f, s, d]) => note(f, s, d, 'triangle', 0.18));
+            ].forEach(([f, s, d]) => note(f, s, d, 'triangle', 0.18));
           } else if (mode === 'iphone') {
-            const seq = [
+            [
               [523.25, 0.00, 0.22], [659.25, 0.18, 0.22], [783.99, 0.36, 0.25], [1046.50, 0.56, 0.35],
               [987.77, 0.92, 0.22], [783.99, 1.14, 0.25], [880.00, 1.38, 0.32], [1046.50, 1.72, 0.55]
-            ];
-            seq.forEach(([f, s, d]) => note(f, s, d, 'sine', 0.17));
+            ].forEach(([f, s, d]) => note(f, s, d, 'sine', 0.17));
           } else if (mode === 'tactical') {
-            const seq = [
+            [
               [880, 0.0, 0.18], [1174.66, 0.22, 0.18], [880, 0.46, 0.18], [1318.5, 0.70, 0.35],
               [880, 1.25, 0.18], [1174.66, 1.47, 0.18], [1567.98, 1.72, 0.45]
-            ];
-            seq.forEach(([f, s, d]) => note(f, s, d, 'square', 0.09));
+            ].forEach(([f, s, d]) => note(f, s, d, 'square', 0.09));
           } else if (mode === 'pulse') {
-            const seq = [
+            [
               [440, 0.0, 0.35], [554.37, 0.38, 0.35], [659.25, 0.76, 0.45], [880, 1.25, 0.65]
-            ];
-            seq.forEach(([f, s, d]) => note(f, s, d, 'sine', 0.16));
+            ].forEach(([f, s, d]) => note(f, s, d, 'sine', 0.16));
           } else {
-            const seq = [
+            [
               [740, 0.0, 0.24], [880, 0.26, 0.28], [740, 0.60, 0.24], [987.77, 0.88, 0.55]
-            ];
-            seq.forEach(([f, s, d]) => note(f, s, d, 'sine', 0.16));
+            ].forEach(([f, s, d]) => note(f, s, d, 'sine', 0.16));
           }
           setTimeout(() => ctx.close().catch(() => {}), 3200);
         } catch {}
@@ -678,12 +672,7 @@
               if (recordedChunks.length) {
                 const blob = new Blob(recordedChunks, { type: 'audio/webm' });
                 const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `rp-call-${activeCall?.peerId || 'record'}-${Date.now()}.webm`;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
+                triggerAnchorDownload(url, `rp-call-${activeCall?.peerId || 'record'}-${Date.now()}.webm`);
                 setTimeout(() => URL.revokeObjectURL(url), 4000);
                 showToast('কল রেকর্ডিং ডাউনলোড হয়েছে।', 'success');
               }
@@ -877,6 +866,7 @@
         if (!targetUserId || targetUserId === me) return showToast('অন্য ইউজার নির্বাচন করুন।', 'error');
         if (activeCall || isCallingBusy) return showToast('ইতোমধ্যে একটি কল চালু আছে।', 'info');
         isCallingBusy = true;
+        handledSignals.clear();
 
         const callId = `call_${Date.now()}_${encodeURIComponent(me)}_to_${encodeURIComponent(targetUserId)}`;
         activeCall = {
@@ -989,6 +979,7 @@
       function cleanupCall(showMsg = false) {
         stopRingTone();
         stopCallRecording();
+        handledSignals.clear();
         if (callTimerInterval) { clearInterval(callTimerInterval); callTimerInterval = null; }
         if (pc) { try { pc.close(); } catch {} pc = null; }
         if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
@@ -1028,6 +1019,7 @@
                   (nowTs - (c.createdAt || 0)) < 60000
                 );
             if (incoming) {
+              handledSignals.clear();
               activeCall = {
                 callId: incoming.id,
                 peerId: incoming.callerId,
@@ -1068,7 +1060,7 @@
               for (const [key, item] of Object.entries(c.candidates)) {
                 if (item.from !== me && !handledSignals.has(key)) {
                   handledSignals.add(key);
-                  await pc.addIceCandidate(new RTCIceCandidate(item.candidate)).catch(() => {});
+                  await pc.addIceCandidate(new RTCSessionDescription ? new RTCIceCandidate(item.candidate) : item.candidate).catch(() => {});
                 }
               }
             }
@@ -2455,7 +2447,8 @@
             if (!s) return '';
             const fromVal = s.leaveFrom || state.attendanceDate;
             const toVal = s.leaveTo || state.attendanceDate;
-            return `<div id="leaveDetailsModal" class="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 no-print"><div class="glass-card w-full max-w-md p-5 space-y-4 border border-amber-500/40"><div class="flex items-start justify-between gap-2"><div><h3 class="text-base font-bold text-amber-300">ছুটির বিস্তারিত তথ্য</h3><p class="text-xs text-slate-300 mt-0.5">${escapeHtml(s.rank)} ${escapeHtml(s.name)}</p></div><button type="button" id="closeLeaveModalBtn" class="text-slate-400 hover:text-white text-sm">✕</button></div><form id="leaveDetailsForm" data-leave-soldier-id="${escapeHtml(s.id)}" class="space-y-3"><div class="grid grid-cols-2 gap-3"><input id="leaveFromInput" name="leaveFrom" type="date" value="${escapeHtml(fromVal)}" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><input id="leaveToInput" name="leaveTo" type="date" value="${escapeHtml(toVal)}" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /></div><div class="flex justify-end gap-2"><button type="button" id="cancelLeaveModalBtn" class="bg-slate-700 text-white px-4 py-2 rounded-xl text-xs">বন্ধ</button><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">সংরক্ষণ</button></div></form></div></div>`;
+            const daysCount = calcLeaveDays(fromVal, toVal) || 1;
+            return `<div id="leaveDetailsModal" class="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 no-print"><div class="glass-card w-full max-w-md p-5 space-y-4 border border-amber-500/40"><div class="flex items-start justify-between gap-2"><div><h3 class="text-base font-bold text-amber-300">ছুটির বিস্তারিত তথ্য</h3><p class="text-xs text-slate-300 mt-0.5">${escapeHtml(s.rank)} ${escapeHtml(s.name)}</p></div><button type="button" id="closeLeaveModalBtn" class="text-slate-400 hover:text-white text-sm">✕</button></div><form id="leaveDetailsForm" data-leave-soldier-id="${escapeHtml(s.id)}" class="space-y-3"><div class="grid grid-cols-2 gap-3"><input id="leaveFromInput" name="leaveFrom" type="date" value="${escapeHtml(fromVal)}" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><input id="leaveToInput" name="leaveTo" type="date" value="${escapeHtml(toVal)}" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /></div><div id="leaveDaysPreview" class="text-xs text-amber-200 font-semibold">মোট ছুটি: ${daysCount} দিন</div><div class="flex justify-end gap-2"><button type="button" id="cancelLeaveModalBtn" class="bg-slate-700 text-white px-4 py-2 rounded-xl text-xs">বন্ধ</button><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">সংরক্ষণ</button></div></form></div></div>`;
           })() : ''}
         `;
 
@@ -2602,7 +2595,13 @@
         if (delLoc) { if (!requireAdminDelete('লোকেশন ডিলিট')) return; const loc = delLoc.getAttribute('data-del-location'); mutateAndSync(() => { state.settings.customDutyLocations = (state.settings.customDutyLocations || []).filter(x => x !== loc); }, 'লোকেশন মুছে ফেলা হয়েছে', ['settings']); return; }
         if (target.closest('#manualPushBtn')) pushToCloud(true);
         if (target.closest('#manualPullBtn')) pullFromCloud(true);
-        if (target.closest('#exportJsonBtn')) { const blob = new Blob([JSON.stringify(sharedPayload(state), null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `37st-rp-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); URL.revokeObjectURL(url); }
+        if (target.closest('#exportJsonBtn')) {
+          const blob = new Blob([JSON.stringify(sharedPayload(state), null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          triggerAnchorDownload(url, `37st-rp-backup-${new Date().toISOString().slice(0, 10)}.json`);
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          showToast('JSON ব্যাকআপ ডাউনলোড হয়েছে', 'success');
+        }
       });
 
       document.addEventListener('change', async (e) => {
@@ -2630,6 +2629,11 @@
           const f = document.getElementById('approveFromInput')?.value; const t = document.getElementById('approveToInput')?.value;
           const days = calcLeaveDays(f, t) || 1; const p = document.getElementById('approveDaysPreview');
           if (p) p.textContent = `অনুমোদিত ছুটি: ${days} দিন`;
+        }
+        if (target.id === 'leaveFromInput' || target.id === 'leaveToInput') {
+          const f = document.getElementById('leaveFromInput')?.value; const t = document.getElementById('leaveToInput')?.value;
+          const days = calcLeaveDays(f, t) || 1; const p = document.getElementById('leaveDaysPreview');
+          if (p) p.textContent = `মোট ছুটি: ${days} দিন`;
         }
 
         const cmdRole = target.getAttribute('data-cmd-avatar-role');
