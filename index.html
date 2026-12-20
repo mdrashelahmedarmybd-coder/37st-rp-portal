@@ -468,7 +468,7 @@
       function renderSoldierEditor(s) {
         return `
           <form data-edit-soldier-form="${escapeHtml(s.id)}" class="p-4 bg-slate-900/95 border border-sky-500/40 rounded-xl space-y-3 my-2">
-            <div class="text-xs font-bold text-sky-300">প্রোফাইল, সেনা নাম্বার, ব্যাচ ও পাসওয়ার্ড আপডেট — ${escapeHtml(s.id)}</div>
+            <div class="text-xs font-bold text-sky-300">প্রোফাইল, সেনা নাম্বার, ব্যাচ ও পাসওয়ার্ড আপডেট — ${escapeHtml(s.armyNo || s.id)}</div>
             <div class="grid sm:grid-cols-5 gap-2.5">
               <input name="armyNo" value="${escapeHtml(s.armyNo || '')}" placeholder="সেনা নাম্বার" class="surface-input border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm font-mono" />
               <input name="rank" value="${escapeHtml(s.rank)}" placeholder="পদবি" required class="surface-input border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm" />
@@ -755,7 +755,7 @@
                   const hasRecorded = Object.prototype.hasOwnProperty.call(dayMap, s.id);
                   return `
                     <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                      <div class="text-sm font-semibold text-white">${escapeHtml(s.rank)} ${escapeHtml(s.name)} <span class="text-xs text-slate-400">(${escapeHtml(s.id)})</span>${status === 'ছুটি' && s.leaveFrom && s.leaveTo ? `<div class="text-[11px] font-normal text-amber-300 mt-0.5">${escapeHtml(formatLeaveBadge(s))}</div>` : ''}</div>
+                      <div class="text-sm font-semibold text-white">${escapeHtml(s.rank)} ${escapeHtml(s.name)} <span class="text-xs text-slate-400">(${escapeHtml(s.armyNo || s.id)})</span>${status === 'ছুটি' && s.leaveFrom && s.leaveTo ? `<div class="text-[11px] font-normal text-amber-300 mt-0.5">${escapeHtml(formatLeaveBadge(s))}</div>` : ''}</div>
                       <div class="flex flex-wrap items-center gap-1.5 no-print">
                         ${['উপস্থিত', 'অনুপস্থিত', 'ছুটি'].map(st => `<button type="button" data-att-soldier="${escapeHtml(s.id)}" data-att-status="${st}" class="px-3 py-1 rounded-lg text-xs font-semibold ${status === st ? 'accent-btn' : 'bg-slate-800 text-slate-300'}">${st}</button>`).join('')}
                         ${isAdmin && hasRecorded ? `<button type="button" data-del-attendance-soldier="${escapeHtml(s.id)}" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-950/80 hover:bg-rose-600 text-rose-200 hover:text-white border border-rose-500/40">ডিলিট</button>` : ''}
@@ -784,34 +784,33 @@
           return `
             <div class="space-y-4 no-print">
               <div class="flex flex-wrap gap-2">
-                ${[['ids', 'পাসওয়ার্ড ও আইডি'], ['create_id', 'নতুন আইডি খুলুন'], ['all_accounts', `সকল আইডি ও পাসওয়ার্ড (${totalAccounts})`], ['locations', 'ডিউটি লোকেশন'], ['settings', 'পোর্টাল সেটিংস'], ['sync', 'সিঙ্ক ও ব্যাকআপ']].map(([key, label]) => `<button type="button" data-admin-sub="${key}" class="px-4 py-2 rounded-xl text-xs font-semibold ${sub === key ? 'accent-btn' : 'glass-card text-slate-300'}">${label}</button>`).join('')}
+                ${[
+                  ['ids', 'পাসওয়ার্ড ও আইডি'],
+                  ['add_soldier', 'নতুন সৈনিক যুক্ত করুন'],
+                  ['all_accounts', `সকল আইডি ও পাসওয়ার্ড (${totalAccounts})`],
+                  ['locations', 'ডিউটি লোকেশন'],
+                  ['settings', 'পোর্টাল সেটিংস'],
+                  ['sync', 'সিঙ্ক ও ব্যাকআপ']
+                ].map(([key, label]) => `<button type="button" data-admin-sub="${key}" class="px-4 py-2 rounded-xl text-xs font-semibold ${sub === key ? 'accent-btn' : 'glass-card text-slate-300'}">${label}</button>`).join('')}
               </div>
               ${sub === 'ids' ? `<form id="updatePasswordsForm" class="glass-card p-4 space-y-3"><h3 class="text-sm font-bold text-white">কমান্ড রোল পাসওয়ার্ড</h3><div class="grid sm:grid-cols-3 gap-3">${['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].map(r => `<div><label class="block text-xs text-slate-400 mb-1">${r}</label><input name="pw_${r}" value="${escapeHtml(state.settings.passwords[r] || '')}" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /></div>`).join('')}</div><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">পাসওয়ার্ড আপডেট</button></form>` : ''}
-              ${sub === 'create_id' ? `
-                <form id="adminCreateIdForm" class="glass-card p-4 space-y-3">
+              ${sub === 'add_soldier' ? `
+                <form id="adminAddSoldierForm" class="glass-card p-4 space-y-3">
                   <div>
-                    <h3 class="text-sm font-bold text-white">নতুন আইডি খুলুন</h3>
-                    <p class="text-xs text-slate-400 mt-0.5">নতুন আইডি তৈরি হলে স্বয়ংক্রিয়ভাবে নামীয় তালিকা, লগইন অপশন ও ক্লাউডে সিঙ্ক হবে।</p>
-                  </div>
-                  <div class="grid sm:grid-cols-3 gap-2.5">
-                    <input name="id" required placeholder="আইডি (যেমন RP-3704)" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
-                    <input name="armyNo" placeholder="সেনা নাম্বার (যেমন BD-3704)" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
-                    <input name="rank" required placeholder="পদবি (যেমন সৈনিক)" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
-                  </div>
-                  <div class="grid sm:grid-cols-3 gap-2.5">
-                    <input name="name" required placeholder="নাম" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
-                    <input name="batch" placeholder="ব্যাচ (যেমন ১ম ব্যাচ)" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
-                    <select name="role" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white">
-                      <option value="আরপি">আরপি</option>
-                      <option value="আরপি এনসিও">আরপি এনসিও</option>
-                      <option value="আরপি টু আইসি">আরপি টু আইসি</option>
-                    </select>
+                    <h3 class="text-sm font-bold text-white">নতুন সৈনিক যুক্ত করুন</h3>
+                    <p class="text-xs text-slate-400 mt-0.5">আইডি আলাদা করে লেখার প্রয়োজন নেই; সেনা নাম্বার থেকেই আইডি তৈরি হবে এবং ক্লাউডে সিঙ্ক হবে।</p>
                   </div>
                   <div class="grid sm:grid-cols-4 gap-2.5">
-                    <input name="phone" placeholder="মোবাইল নাম্বার" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
-                    <input name="whatsapp" placeholder="হোয়াটসঅ্যাপ নাম্বার" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
-                    <input name="pin" required value="1234" placeholder="পিন / পাসওয়ার্ড" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono" />
-                    <button type="submit" class="accent-btn rounded-xl px-4 py-2 text-sm font-semibold">আইডি তৈরি করুন</button>
+                    <input name="armyNo" placeholder="সেনা নাম্বার" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono" />
+                    <input name="rank" placeholder="পদবি" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                    <input name="name" placeholder="নাম" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                    <input name="batch" placeholder="ব্যাচ (যেমন ১ম ব্যাচ)" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                  </div>
+                  <div class="grid sm:grid-cols-4 gap-2.5">
+                    <input name="phone" placeholder="মোবাইল" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                    <input name="whatsapp" placeholder="হোয়াটসঅ্যাপ" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                    <input name="pin" placeholder="পিন / পাসওয়ার্ড" value="1234" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono" />
+                    <button type="submit" class="accent-btn rounded-xl px-4 py-2 text-sm font-semibold">যুক্ত করুন</button>
                   </div>
                 </form>
               ` : ''}
@@ -859,7 +858,7 @@
               <div id="leaveDetailsModal" class="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 no-print">
                 <div class="glass-card w-full max-w-md p-5 space-y-4 border border-amber-500/40">
                   <div class="flex items-start justify-between gap-2">
-                    <div><h3 class="text-base font-bold text-amber-300">ছুটির বিস্তারিত তথ্য</h3><p class="text-xs text-slate-300 mt-0.5">${escapeHtml(s.rank)} ${escapeHtml(s.name)} (${escapeHtml(s.id)})</p></div>
+                    <div><h3 class="text-base font-bold text-amber-300">ছুটির বিস্তারিত তথ্য</h3><p class="text-xs text-slate-300 mt-0.5">${escapeHtml(s.rank)} ${escapeHtml(s.name)} (${escapeHtml(s.armyNo || s.id)})</p></div>
                     <button type="button" id="closeLeaveModalBtn" class="text-slate-400 hover:text-white text-sm">✕</button>
                   </div>
                   <div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-sm text-amber-200"><span class="font-semibold">বর্তমান ছুটি:</span> ${escapeHtml(formatLeaveBadge(s))}</div>
@@ -980,37 +979,38 @@
           return;
         }
         if (form.id === 'addRpDutyForm') { const fd = new FormData(form); mutateAndSync(() => { state.rpDuties.unshift({ id: 'RPD-' + Date.now(), title: String(fd.get('title') || ''), description: String(fd.get('description') || ''), photoData: pendingDutyPhotoData, updatedBy: state.session?.name || 'অ্যাডমিন', updatedAt: nowBn() }); pendingDutyPhotoData = ''; }, 'প্রোটোকল যুক্ত হয়েছে'); return; }
-        if (form.id === 'adminCreateIdForm') {
+        if (form.id === 'adminAddSoldierForm') {
           const fd = new FormData(form);
-          const newId = String(fd.get('id') || '').trim();
-          const name = String(fd.get('name') || '').trim();
+          const armyNo = String(fd.get('armyNo') || '').trim();
           const rank = String(fd.get('rank') || '').trim();
-          const pin = String(fd.get('pin') || '').trim();
+          const name = String(fd.get('name') || '').trim();
+          const pin = String(fd.get('pin') || '1234').trim();
 
-          if (!newId || !name || !rank || !pin) {
-            showToast('আইডি, পদবি, নাম ও পিন পূরণ করুন', 'error');
+          if (!armyNo || !rank || !name || !pin) {
+            showToast('সেনা নাম্বার, পদবি, নাম ও পিন পূরণ করুন', 'error');
             return;
           }
           if (!Array.isArray(state.soldiers)) state.soldiers = [];
-          if (state.soldiers.some(s => String(s.id || '').toLowerCase() === newId.toLowerCase())) {
-            showToast('এই আইডিটি আগেই রয়েছে', 'error');
+          const generatedId = armyNo || ('RP-' + Date.now());
+          if (state.soldiers.some(s => String(s.armyNo || s.id || '').toLowerCase() === generatedId.toLowerCase())) {
+            showToast('এই সেনা নাম্বারটি আগেই রয়েছে', 'error');
             return;
           }
 
           mutateAndSync(() => {
             state.soldiers.push({
-              id: newId,
-              armyNo: String(fd.get('armyNo') || '').trim(),
+              id: generatedId,
+              armyNo,
               rank,
               name,
               batch: String(fd.get('batch') || '').trim(),
               phone: String(fd.get('phone') || '').trim(),
               whatsapp: String(fd.get('whatsapp') || '').trim(),
               pin,
-              role: String(fd.get('role') || 'আরপি'),
+              role: 'আরপি',
               status: 'অন ডিউটি'
             });
-          }, `নতুন আইডি তৈরি হয়েছে: ${newId}`);
+          }, `নতুন সৈনিক যুক্ত হয়েছে: ${name}`);
           form.reset();
           return;
         }
