@@ -653,24 +653,6 @@
                   <button type="button" data-print-title="নামীয় তালিকা" class="print-btn bg-slate-700 hover:bg-slate-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold">প্রিন্ট</button>
                 </div>
               </div>
-              ${isCmd ? `
-                <form id="addSoldierForm" class="glass-card p-4 space-y-3 no-print">
-                  <h3 class="text-sm font-bold text-white">নতুন সৈনিক যুক্ত করুন</h3>
-                  <div class="grid sm:grid-cols-5 gap-2.5">
-                    <input name="id" placeholder="আইডি (যেমন RP-3704)" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-                    <input name="armyNo" placeholder="সেনা নাম্বার" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-                    <input name="rank" placeholder="পদবি" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-                    <input name="name" placeholder="নাম" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-                    <input name="batch" placeholder="ব্যাচ (যেমন ১ম ব্যাচ)" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-                  </div>
-                  <div class="grid sm:grid-cols-4 gap-2.5">
-                    <input name="phone" placeholder="মোবাইল" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-                    <input name="whatsapp" placeholder="হোয়াটসঅ্যাপ" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-                    <input name="pin" placeholder="পিন / পাসওয়ার্ড" value="1234" required class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm" />
-                    <button type="submit" class="accent-btn rounded-xl px-4 py-2 text-sm font-semibold">যুক্ত করুন</button>
-                  </div>
-                </form>
-              ` : ''}
               <div class="glass-card p-4 space-y-2">
                 <div class="overflow-x-auto scroll-thin">
                   <table class="w-full text-left text-xs sm:text-sm border-collapse">
@@ -802,9 +784,37 @@
           return `
             <div class="space-y-4 no-print">
               <div class="flex flex-wrap gap-2">
-                ${[['ids', 'পাসওয়ার্ড ও আইডি'], ['all_accounts', `সকল আইডি ও পাসওয়ার্ড (${totalAccounts})`], ['locations', 'ডিউটি লোকেশন'], ['settings', 'পোর্টাল সেটিংস'], ['sync', 'সিঙ্ক ও ব্যাকআপ']].map(([key, label]) => `<button type="button" data-admin-sub="${key}" class="px-4 py-2 rounded-xl text-xs font-semibold ${sub === key ? 'accent-btn' : 'glass-card text-slate-300'}">${label}</button>`).join('')}
+                ${[['ids', 'পাসওয়ার্ড ও আইডি'], ['create_id', 'নতুন আইডি খুলুন'], ['all_accounts', `সকল আইডি ও পাসওয়ার্ড (${totalAccounts})`], ['locations', 'ডিউটি লোকেশন'], ['settings', 'পোর্টাল সেটিংস'], ['sync', 'সিঙ্ক ও ব্যাকআপ']].map(([key, label]) => `<button type="button" data-admin-sub="${key}" class="px-4 py-2 rounded-xl text-xs font-semibold ${sub === key ? 'accent-btn' : 'glass-card text-slate-300'}">${label}</button>`).join('')}
               </div>
               ${sub === 'ids' ? `<form id="updatePasswordsForm" class="glass-card p-4 space-y-3"><h3 class="text-sm font-bold text-white">কমান্ড রোল পাসওয়ার্ড</h3><div class="grid sm:grid-cols-3 gap-3">${['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].map(r => `<div><label class="block text-xs text-slate-400 mb-1">${r}</label><input name="pw_${r}" value="${escapeHtml(state.settings.passwords[r] || '')}" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /></div>`).join('')}</div><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">পাসওয়ার্ড আপডেট</button></form>` : ''}
+              ${sub === 'create_id' ? `
+                <form id="adminCreateIdForm" class="glass-card p-4 space-y-3">
+                  <div>
+                    <h3 class="text-sm font-bold text-white">নতুন আইডি খুলুন</h3>
+                    <p class="text-xs text-slate-400 mt-0.5">নতুন আইডি তৈরি হলে স্বয়ংক্রিয়ভাবে নামীয় তালিকা, লগইন অপশন ও ক্লাউডে সিঙ্ক হবে।</p>
+                  </div>
+                  <div class="grid sm:grid-cols-3 gap-2.5">
+                    <input name="id" required placeholder="আইডি (যেমন RP-3704)" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                    <input name="armyNo" placeholder="সেনা নাম্বার (যেমন BD-3704)" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                    <input name="rank" required placeholder="পদবি (যেমন সৈনিক)" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                  </div>
+                  <div class="grid sm:grid-cols-3 gap-2.5">
+                    <input name="name" required placeholder="নাম" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                    <input name="batch" placeholder="ব্যাচ (যেমন ১ম ব্যাচ)" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                    <select name="role" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white">
+                      <option value="আরপি">আরপি</option>
+                      <option value="আরপি এনসিও">আরপি এনসিও</option>
+                      <option value="আরপি টু আইসি">আরপি টু আইসি</option>
+                    </select>
+                  </div>
+                  <div class="grid sm:grid-cols-4 gap-2.5">
+                    <input name="phone" placeholder="মোবাইল নাম্বার" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                    <input name="whatsapp" placeholder="হোয়াটসঅ্যাপ নাম্বার" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                    <input name="pin" required value="1234" placeholder="পিন / পাসওয়ার্ড" class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono" />
+                    <button type="submit" class="accent-btn rounded-xl px-4 py-2 text-sm font-semibold">আইডি তৈরি করুন</button>
+                  </div>
+                </form>
+              ` : ''}
               ${sub === 'all_accounts' ? `<div class="glass-card p-4 space-y-4"><div><h3 class="text-sm font-bold text-white">খোলা আইডির তালিকা ও পাসওয়ার্ড</h3><p class="text-xs text-slate-400 mt-0.5">মোট খোলা আইডি: <strong class="text-emerald-400">${totalAccounts} টি</strong> (কমান্ড রোল: ৩ টি, সৈনিক আইডি: ${state.soldiers.length} টি)</p></div><div class="grid sm:grid-cols-3 gap-2.5">${['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].map(r => `<div class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-xs space-y-1"><div class="font-bold text-white">${r}</div><div class="text-slate-400">পাসওয়ার্ড: <span class="font-mono text-emerald-300 font-semibold">${escapeHtml(state.settings.passwords[r] || '-')}</span></div></div>`).join('')}</div><div class="overflow-x-auto scroll-thin"><table class="w-full text-left text-xs sm:text-sm border-collapse"><thead><tr class="border-b border-slate-700 text-slate-400"><th class="py-2 px-2">আইডি</th><th class="py-2 px-2">সেনা নং</th><th class="py-2 px-2">পদবি ও নাম</th><th class="py-2 px-2">রোল</th><th class="py-2 px-2">পাসওয়ার্ড / পিন</th></tr></thead><tbody>${state.soldiers.map(s => `<tr class="border-b border-slate-800/80"><td class="py-2 px-2 font-mono text-sky-300">${escapeHtml(s.id)}</td><td class="py-2 px-2 font-mono">${escapeHtml(s.armyNo || '-')}</td><td class="py-2 px-2 text-white font-semibold">${escapeHtml(s.rank)} ${escapeHtml(s.name)}</td><td class="py-2 px-2">${escapeHtml(s.role || 'আরপি')}</td><td class="py-2 px-2 font-mono text-emerald-300 font-semibold">${escapeHtml(s.pin || '-')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
               ${sub === 'locations' ? `<div class="glass-card p-4 space-y-3"><form id="addLocationForm" class="flex gap-2"><input name="location" required placeholder="নতুন ডিউটি পোস্টের নাম" class="flex-1 surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">যুক্ত করুন</button></form><div class="flex flex-wrap gap-2">${(state.settings.customDutyLocations || []).map(loc => `<span class="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs flex items-center gap-2">${escapeHtml(loc)}<button type="button" data-del-location="${escapeHtml(loc)}" class="text-rose-400">✕</button></span>`).join('')}</div></div>` : ''}
               ${sub === 'settings' ? `<form id="portalSettingsForm" class="glass-card p-4 space-y-3"><input name="portalTitle" value="${escapeHtml(state.settings.portalTitle)}" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><input name="unitSubtitle" value="${escapeHtml(state.settings.unitSubtitle)}" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" /><button type="submit" class="accent-btn px-4 py-2 rounded-xl text-xs font-semibold">সেটিংস সেভ করুন</button></form>` : ''}
@@ -970,7 +980,40 @@
           return;
         }
         if (form.id === 'addRpDutyForm') { const fd = new FormData(form); mutateAndSync(() => { state.rpDuties.unshift({ id: 'RPD-' + Date.now(), title: String(fd.get('title') || ''), description: String(fd.get('description') || ''), photoData: pendingDutyPhotoData, updatedBy: state.session?.name || 'অ্যাডমিন', updatedAt: nowBn() }); pendingDutyPhotoData = ''; }, 'প্রোটোকল যুক্ত হয়েছে'); return; }
-        if (form.id === 'addSoldierForm') { const fd = new FormData(form); mutateAndSync(() => { state.soldiers.push({ id: String(fd.get('id') || '').trim(), armyNo: String(fd.get('armyNo') || '').trim(), rank: String(fd.get('rank') || '').trim(), name: String(fd.get('name') || '').trim(), batch: String(fd.get('batch') || '').trim(), phone: String(fd.get('phone') || '').trim(), whatsapp: String(fd.get('whatsapp') || '').trim(), pin: String(fd.get('pin') || '1234').trim(), role: 'আরপি', status: 'অন ডিউটি' }); }, 'নতুন সৈনিক যুক্ত হয়েছে'); return; }
+        if (form.id === 'adminCreateIdForm') {
+          const fd = new FormData(form);
+          const newId = String(fd.get('id') || '').trim();
+          const name = String(fd.get('name') || '').trim();
+          const rank = String(fd.get('rank') || '').trim();
+          const pin = String(fd.get('pin') || '').trim();
+
+          if (!newId || !name || !rank || !pin) {
+            showToast('আইডি, পদবি, নাম ও পিন পূরণ করুন', 'error');
+            return;
+          }
+          if (!Array.isArray(state.soldiers)) state.soldiers = [];
+          if (state.soldiers.some(s => String(s.id || '').toLowerCase() === newId.toLowerCase())) {
+            showToast('এই আইডিটি আগেই রয়েছে', 'error');
+            return;
+          }
+
+          mutateAndSync(() => {
+            state.soldiers.push({
+              id: newId,
+              armyNo: String(fd.get('armyNo') || '').trim(),
+              rank,
+              name,
+              batch: String(fd.get('batch') || '').trim(),
+              phone: String(fd.get('phone') || '').trim(),
+              whatsapp: String(fd.get('whatsapp') || '').trim(),
+              pin,
+              role: String(fd.get('role') || 'আরপি'),
+              status: 'অন ডিউটি'
+            });
+          }, `নতুন আইডি তৈরি হয়েছে: ${newId}`);
+          form.reset();
+          return;
+        }
         const editSoldierId = form.getAttribute('data-edit-soldier-form');
         if (editSoldierId) { const fd = new FormData(form); mutateAndSync(() => { const s = state.soldiers.find(x => x.id === editSoldierId); if (s) { s.armyNo = String(fd.get('armyNo') || ''); s.rank = String(fd.get('rank') || ''); s.name = String(fd.get('name') || ''); s.batch = String(fd.get('batch') || '').trim(); s.role = String(fd.get('role') || 'আরপি'); s.phone = String(fd.get('phone') || ''); s.whatsapp = String(fd.get('whatsapp') || ''); s.status = String(fd.get('status') || 'অন ডিউটি'); s.pin = String(fd.get('pin') || s.pin); } state.editingSoldierId = null; }, 'প্রোফাইল আপডেট হয়েছে'); return; }
         if (form.id === 'addDutyForm') { const fd = new FormData(form); const sid = String(fd.get('soldierId') || ''); const s = state.soldiers.find(x => x.id === sid); mutateAndSync(() => { state.dutyList.unshift({ id: 'D-' + Date.now(), soldierId: sid, soldierName: s ? `${s.rank} ${s.name}` : sid, location: String(fd.get('location') || ''), shift: String(fd.get('shift') || ''), status: 'Assigned' }); }, 'ডিউটি বরাদ্দ হয়েছে'); return; }
