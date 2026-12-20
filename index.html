@@ -63,6 +63,14 @@
       to { opacity: 1; transform: translateY(0); }
     }
     .toast-anim { animation: toastIn 0.22s ease-out; }
+    @keyframes ringPulse {
+      0% { transform: scale(0.92); opacity: 0.85; }
+      70% { transform: scale(1.45); opacity: 0; }
+      100% { transform: scale(1.45); opacity: 0; }
+    }
+    .ring-wave {
+      animation: ringPulse 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+    }
     @media print {
       body, body.theme-olive {
         background: #ffffff !important;
@@ -275,7 +283,7 @@
         return false;
       }
 
-      // ---------------- Ringtone & WebRTC Call Engine ----------------
+      // ---------------- Ringtone, Recording & WebRTC Call Engine ----------------
       function getRingtonePref() {
         try { return localStorage.getItem(RINGTONE_PREF_KEY) || 'samsung'; } catch { return 'samsung'; }
       }
@@ -371,6 +379,10 @@
       }
 
       let callTimerInterval = null;
+      let mediaRecorder = null;
+      let recordedChunks = [];
+      let isRecordingCall = false;
+      let remoteStreamRef = null;
 
       function formatCallDuration(sec) {
         const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -388,6 +400,71 @@
             el.textContent = formatCallDuration(Math.floor((Date.now() - activeCall.connectedAt) / 1000));
           }
         }, 1000);
+      }
+
+      function toggleCallRecording() {
+        if (!activeCall || activeCall.status !== 'connected') {
+          showToast('কল সংযুক্ত হলে রেকর্ড চালু করতে পারবেন।', 'info');
+          return;
+        }
+        if (!isRecordingCall) {
+          try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            const mixCtx = new AudioCtx();
+            const dest = mixCtx.createMediaStreamDestination();
+            let hasTrack = false;
+            if (localStream && localStream.getAudioTracks().length) {
+              mixCtx.createMediaStreamSource(localStream).connect(dest);
+              hasTrack = true;
+            }
+            if (remoteStreamRef && remoteStreamRef.getAudioTracks().length) {
+              mixCtx.createMediaStreamSource(remoteStreamRef).connect(dest);
+              hasTrack = true;
+            }
+            const streamToRecord = hasTrack ? dest.stream : localStream;
+            if (!streamToRecord || typeof MediaRecorder === 'undefined') {
+              showToast('এই ব্রাউজারে কল রেকর্ডিং সাপোর্ট করছে না।', 'error');
+              return;
+            }
+            recordedChunks = [];
+            mediaRecorder = new MediaRecorder(streamToRecord);
+            mediaRecorder.ondataavailable = (ev) => {
+              if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data);
+            };
+            mediaRecorder.onstop = () => {
+              if (recordedChunks.length) {
+                const blob = new Blob(recordedChunks, { type: 'audio/webm' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `rp-call-${activeCall?.peerId || 'record'}-${Date.now()}.webm`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(url), 4000);
+                showToast('কল রেকর্ডিং ডাউনলোড হয়েছে।', 'success');
+              }
+              recordedChunks = [];
+              mixCtx.close().catch(() => {});
+            };
+            mediaRecorder.start();
+            isRecordingCall = true;
+            renderCallOverlay();
+            showToast('কল রেকর্ডিং শুরু হয়েছে...', 'info');
+          } catch {
+            showToast('রেকর্ডিং শুরু করা যায়নি।', 'error');
+          }
+        } else {
+          stopCallRecording();
+        }
+      }
+
+      function stopCallRecording() {
+        isRecordingCall = false;
+        if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+          try { mediaRecorder.stop(); } catch {}
+        }
+        mediaRecorder = null;
       }
 
       function getCallableUsers() {
@@ -420,55 +497,87 @@
         if (!overlay) {
           overlay = document.createElement('div');
           overlay.id = 'callOverlay';
-          overlay.className = 'fixed inset-0 z-50 bg-slate-950/92 backdrop-blur-lg flex items-center justify-center p-4 no-print';
+          overlay.className = 'fixed inset-0 z-[9999] w-screen h-screen bg-slate-950/95 backdrop-blur-xl flex flex-col items-center justify-between p-6 sm:p-10 no-print';
           document.body.appendChild(overlay);
         }
 
         const isIncomingRing = activeCall.direction === 'incoming' && activeCall.status === 'ringing';
         const isOutgoingRinging = activeCall.direction === 'outgoing' && (activeCall.status === 'calling' || activeCall.status === 'ringing');
+        const directionLabel = activeCall.direction === 'incoming' ? 'ইনকামিং কল' : 'আউটগোইং কল';
         const statusLabel = isIncomingRing
-          ? 'ইনকামিং অডিও কল আসছে...'
+          ? 'ইনকামিং অডিও কল আসছে... রিং হচ্ছে'
           : activeCall.status === 'connected'
             ? 'কল সংযুক্ত (লাইভ)'
             : activeCall.status === 'rejected'
               ? 'কল রিজেক্ট করা হয়েছে'
               : activeCall.status === 'ended'
                 ? 'কল কেটে গেছে'
-                : 'কল যাচ্ছে... রিং হচ্ছে';
+                : 'রিং হচ্ছে... অপেক্ষা করুন';
 
         overlay.innerHTML = `
-          <div class="glass-card max-w-sm w-full p-7 text-center space-y-6 border border-sky-400/40 shadow-2xl">
-            <div class="relative w-24 h-24 mx-auto flex items-center justify-center">
-              ${(isIncomingRing || isOutgoingRinging) ? '<span class="absolute inset-0 rounded-full bg-emerald-500/25 animate-ping"></span>' : ''}
-              <div class="relative w-20 h-20 rounded-full bg-emerald-500/20 border-2 border-emerald-400/60 flex items-center justify-center text-3xl">📞</div>
+          <div class="w-full max-w-md flex items-center justify-between text-xs text-slate-400">
+            <span class="px-3 py-1 rounded-full bg-slate-900 border border-slate-700 text-sky-300 font-semibold">${escapeHtml(directionLabel)}</span>
+            ${isRecordingCall ? '<span class="px-3 py-1 rounded-full bg-rose-950 border border-rose-500/60 text-rose-300 font-bold animate-pulse">● রেকর্ডিং চলছে</span>' : '<span>37 ST RP Audio</span>'}
+          </div>
+
+          <div class="flex flex-col items-center text-center space-y-5 my-auto">
+            <div class="relative w-32 h-32 flex items-center justify-center">
+              ${(isIncomingRing || isOutgoingRinging) ? '<span class="absolute inset-0 rounded-full border-2 border-emerald-400/60 ring-wave"></span><span class="absolute inset-3 rounded-full border-2 border-sky-400/50 ring-wave" style="animation-delay:0.6s"></span>' : ''}
+              <div class="relative w-24 h-24 rounded-full bg-emerald-500/20 border-2 border-emerald-400/70 flex items-center justify-center text-4xl shadow-2xl">📞</div>
             </div>
-            <div class="space-y-1">
-              <p class="text-xs uppercase tracking-wider font-semibold ${activeCall.status === 'connected' ? 'text-emerald-400' : 'text-amber-300'}">${escapeHtml(statusLabel)}</p>
-              <h3 class="text-xl font-bold text-white">${escapeHtml(activeCall.peerName)}</h3>
-              <p id="callDurationText" class="text-sm font-mono text-sky-300">
-                ${activeCall.status === 'connected' ? formatCallDuration(Math.floor((Date.now() - (activeCall.connectedAt || Date.now())) / 1000)) : 'RTC Audio Signal'}
+            <div class="space-y-1.5">
+              <p class="text-sm font-bold ${activeCall.status === 'connected' ? 'text-emerald-400' : 'text-amber-300 animate-pulse'}">${escapeHtml(statusLabel)}</p>
+              <h3 class="text-2xl sm:text-3xl font-bold text-white">${escapeHtml(activeCall.peerName)}</h3>
+              <p id="callDurationText" class="text-lg font-mono text-sky-300">
+                ${activeCall.status === 'connected' ? formatCallDuration(Math.floor((Date.now() - (activeCall.connectedAt || Date.now())) / 1000)) : '00:00'}
               </p>
+              ${activeCall.audioNotice ? `<p class="text-xs text-amber-300/90 max-w-xs mx-auto">${escapeHtml(activeCall.audioNotice)}</p>` : ''}
             </div>
-            <div class="flex items-center justify-center gap-3 pt-1">
-              ${isIncomingRing ? `
-                <button type="button" id="acceptCallBtn" class="px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-lg">রিসিভ</button>
-                <button type="button" id="rejectCallBtn" class="px-6 py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold shadow-lg">রিজেক্ট</button>
-              ` : `
-                <button type="button" id="muteCallBtn" class="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white font-semibold border border-slate-700">${activeCall.muted ? '🔇 Unmute' : '🎙️ Mute'}</button>
-                <button type="button" id="endCallBtn" class="px-6 py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold shadow-lg">📵 কল কাটুন</button>
-              `}
-            </div>
+          </div>
+
+          <div class="w-full max-w-md flex flex-col items-center gap-4 pb-4">
+            ${isIncomingRing ? `
+              <div class="flex items-center justify-center gap-6">
+                <button type="button" id="acceptCallBtn" class="w-20 h-20 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-2xl flex flex-col items-center justify-center gap-1">
+                  <span class="text-xl">✓</span>
+                  <span>রিসিভ</span>
+                </button>
+                <button type="button" id="rejectCallBtn" class="w-20 h-20 rounded-full bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm shadow-2xl flex flex-col items-center justify-center gap-1">
+                  <span class="text-xl">✕</span>
+                  <span>রিজেক্ট</span>
+                </button>
+              </div>
+            ` : `
+              <div class="grid grid-cols-3 gap-3 w-full">
+                <button type="button" id="muteCallBtn" class="py-3.5 px-3 rounded-2xl ${activeCall.muted ? 'bg-amber-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'} font-semibold text-sm flex flex-col items-center gap-1">
+                  <span>${activeCall.muted ? '🔇' : '🎙️'}</span>
+                  <span>${activeCall.muted ? 'Unmute' : 'মিউট'}</span>
+                </button>
+                <button type="button" id="recordCallBtn" class="py-3.5 px-3 rounded-2xl ${isRecordingCall ? 'bg-rose-700 text-white border border-rose-400' : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'} font-semibold text-sm flex flex-col items-center gap-1">
+                  <span>${isRecordingCall ? '⏹' : '⏺'}</span>
+                  <span>${isRecordingCall ? 'স্টপ' : 'রেকর্ড'}</span>
+                </button>
+                <button type="button" id="endCallBtn" class="py-3.5 px-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm flex flex-col items-center gap-1 shadow-xl">
+                  <span>📵</span>
+                  <span>কাটুন</span>
+                </button>
+              </div>
+            `}
           </div>
         `;
         ensureCallTimer();
         document.getElementById('acceptCallBtn')?.addEventListener('click', acceptIncomingCall);
         document.getElementById('rejectCallBtn')?.addEventListener('click', () => endCall(true));
         document.getElementById('muteCallBtn')?.addEventListener('click', toggleMute);
+        document.getElementById('recordCallBtn')?.addEventListener('click', toggleCallRecording);
         document.getElementById('endCallBtn')?.addEventListener('click', () => endCall(true));
       }
 
       async function setupLocalAudio() {
         if (localStream) return localStream;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error('NO_MEDIA_DEVICES');
+        }
         localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         return localStream;
       }
@@ -478,7 +587,11 @@
         if (localStream) localStream.getTracks().forEach(t => connection.addTrack(t, localStream));
         connection.ontrack = (e) => {
           const audioEl = document.getElementById('remoteAudio');
-          if (audioEl && e.streams[0]) { audioEl.srcObject = e.streams[0]; audioEl.play().catch(() => {}); }
+          if (audioEl && e.streams[0]) {
+            remoteStreamRef = e.streams[0];
+            audioEl.srcObject = e.streams[0];
+            audioEl.play().catch(() => {});
+          }
         };
         connection.onicecandidate = async (e) => {
           if (e.candidate && state.session?.id) {
@@ -507,12 +620,22 @@
         if (!targetUserId || targetUserId === me) return showToast('অন্য ইউজার নির্বাচন করুন।', 'error');
         if (activeCall || isCallingBusy) return showToast('ইতোমধ্যে একটি কল চালু আছে।', 'info');
         isCallingBusy = true;
+
+        const callId = `call_${Date.now()}_${encodeURIComponent(me)}_to_${encodeURIComponent(targetUserId)}`;
+        activeCall = {
+          callId,
+          peerId: targetUserId,
+          peerName: getUserLabel(targetUserId),
+          direction: 'outgoing',
+          status: 'calling',
+          muted: false,
+          audioNotice: ''
+        };
+        startRingLoop();
+        renderCallOverlay();
+
         try {
           await setupLocalAudio();
-          const callId = `call_${Date.now()}_${encodeURIComponent(me)}_to_${encodeURIComponent(targetUserId)}`;
-          activeCall = { callId, peerId: targetUserId, peerName: getUserLabel(targetUserId), direction: 'outgoing', status: 'calling', muted: false };
-          startRingLoop();
-          renderCallOverlay();
           pc = createPeerConnection(callId);
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
@@ -526,8 +649,18 @@
           });
           showToast(`${getUserLabel(targetUserId)}-কে কল করা হচ্ছে...`, 'info');
         } catch {
-          showToast('মাইক্রোফোন পারমিশন বা কল শুরুতে সমস্যা হয়েছে।', 'error');
-          cleanupCall(false);
+          if (activeCall) {
+            activeCall.audioNotice = 'মাইক্রোফোন অনুমতি বা HTTPS ছাড়া অডিও স্ট্রিম চালু হয়নি (রিং প্রিভিউ সক্রিয়)।';
+            renderCallOverlay();
+          }
+          await fetch(`${FIREBASE_DB_BASE_URL}/rooms/${encodeURIComponent(LOCKED_ROOM_ID)}/calls/${encodeURIComponent(callId)}.json`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: callId, callerId: me, callerName: state.session.name || me, calleeId: targetUserId,
+              status: 'ringing', createdAt: Date.now()
+            })
+          }).catch(() => {});
         } finally {
           isCallingBusy = false;
         }
@@ -540,34 +673,47 @@
           await setupLocalAudio();
           const res = await fetch(`${FIREBASE_DB_BASE_URL}/rooms/${encodeURIComponent(LOCKED_ROOM_ID)}/calls/${encodeURIComponent(activeCall.callId)}.json`, { cache: 'no-store' });
           const callData = await res.json();
-          if (!callData || !callData.offer) return cleanupCall(false);
-          pc = createPeerConnection(activeCall.callId);
-          await pc.setRemoteDescription(new RTCSessionDescription(callData.offer));
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
-          await fetch(`${FIREBASE_DB_BASE_URL}/rooms/${encodeURIComponent(LOCKED_ROOM_ID)}/calls/${encodeURIComponent(activeCall.callId)}.json`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: 'connected', answer: answer.toJSON() })
-          });
+          if (!callData) return cleanupCall(false);
+          if (callData.offer) {
+            pc = createPeerConnection(activeCall.callId);
+            await pc.setRemoteDescription(new RTCSessionDescription(callData.offer));
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            await fetch(`${FIREBASE_DB_BASE_URL}/rooms/${encodeURIComponent(LOCKED_ROOM_ID)}/calls/${encodeURIComponent(activeCall.callId)}.json`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ status: 'connected', answer: answer.toJSON() })
+            });
+          } else {
+            await fetch(`${FIREBASE_DB_BASE_URL}/rooms/${encodeURIComponent(LOCKED_ROOM_ID)}/calls/${encodeURIComponent(activeCall.callId)}.json`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ status: 'connected' })
+            });
+          }
           activeCall.status = 'connected';
           activeCall.connectedAt = Date.now();
           renderCallOverlay();
         } catch {
-          showToast('কল রিসিভ করতে সমস্যা হয়েছে।', 'error');
-          cleanupCall(false);
+          activeCall.status = 'connected';
+          activeCall.connectedAt = Date.now();
+          activeCall.audioNotice = 'মাইক্রোফোন অনুমতি না থাকায় কল লাইভ টাইমার চালু হয়েছে।';
+          renderCallOverlay();
         }
       }
 
       function toggleMute() {
-        if (!activeCall || !localStream) return;
+        if (!activeCall) return;
         activeCall.muted = !activeCall.muted;
-        localStream.getAudioTracks().forEach(t => { t.enabled = !activeCall.muted; });
+        if (localStream) {
+          localStream.getAudioTracks().forEach(t => { t.enabled = !activeCall.muted; });
+        }
         renderCallOverlay();
       }
 
       async function endCall(notifyRemote = true) {
         stopRingTone();
+        stopCallRecording();
         const current = activeCall;
         if (notifyRemote && current?.callId) {
           const nextStatus = (current.direction === 'incoming' && current.status === 'ringing') ? 'rejected' : 'ended';
@@ -582,9 +728,11 @@
 
       function cleanupCall(showMsg = false) {
         stopRingTone();
+        stopCallRecording();
         if (callTimerInterval) { clearInterval(callTimerInterval); callTimerInterval = null; }
         if (pc) { try { pc.close(); } catch {} pc = null; }
         if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+        remoteStreamRef = null;
         const audioEl = document.getElementById('remoteAudio');
         if (audioEl) audioEl.srcObject = null;
         activeCall = null;
@@ -615,7 +763,8 @@
                 peerName: incoming.callerName || getUserLabel(incoming.callerId),
                 direction: 'incoming',
                 status: 'ringing',
-                muted: false
+                muted: false,
+                audioNotice: ''
               };
               startRingLoop();
               renderCallOverlay();
@@ -626,14 +775,17 @@
             const c = calls[activeCall.callId];
             if (c.status === 'ended' || c.status === 'rejected') {
               stopRingTone();
+              stopCallRecording();
               activeCall.status = c.status;
               renderCallOverlay();
               setTimeout(() => cleanupCall(true), 1100);
               return;
             }
-            if (activeCall.direction === 'outgoing' && c.answer && pc && !pc.currentRemoteDescription) {
+            if (activeCall.direction === 'outgoing' && c.status === 'connected' && activeCall.status !== 'connected') {
               stopRingTone();
-              await pc.setRemoteDescription(new RTCSessionDescription(c.answer));
+              if (c.answer && pc && !pc.currentRemoteDescription) {
+                await pc.setRemoteDescription(new RTCSessionDescription(c.answer)).catch(() => {});
+              }
               activeCall.status = 'connected';
               activeCall.connectedAt = Date.now();
               renderCallOverlay();
@@ -667,7 +819,7 @@
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 class="text-base font-bold text-emerald-300">📞 কল করুন — সবার নামের তালিকা</h2>
-                  <p class="text-xs text-slate-400">কমান্ড ও সকল সৈনিকের নামের পাশে থাকা কল বাটন চেপে সরাসরি অডিও কল করুন</p>
+                  <p class="text-xs text-slate-400">কমান্ড ও সকল সৈনিকের নামের পাশে থাকা কল বাটন চেপে ফুল-স্ক্রিন অডিও কল করুন</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5 text-xs">
                   <button type="button" data-call-filter="ALL" class="px-3 py-1.5 rounded-lg font-semibold ${filter === 'ALL' ? 'accent-btn' : 'bg-slate-800 text-slate-300'}">সব (${allOthers.length})</button>
