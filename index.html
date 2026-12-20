@@ -122,6 +122,7 @@
       const NOTIF_PREF_KEY = 'rp_37_st_notif_enabled_v1';
       const SOUND_PREF_KEY = 'rp_37_st_notif_sound_enabled_v1';
       const UNREAD_COUNTS_KEY = 'rp_37_st_unread_counts_v1';
+      const NAV_SCROLL_KEY = 'rp_37_st_nav_scroll_v1';
       const FCM_TOKEN_KEY = 'rp_37_st_fcm_token_v1';
       const CHANNEL_NAME = 'rp_37_st_battalion_sync_v4';
       const LOCKED_ROOM_ID = '37st-rp-main';
@@ -242,24 +243,64 @@
         return raw;
       }
 
-      function downloadImageData(dataUrl, filename = 'rp-message-photo.jpg') {
+      function triggerAnchorDownload(href, filename) {
+        const link = document.createElement('a');
+        link.href = href;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      }
+
+      async function downloadImageData(dataUrl, filename = 'rp-message-photo.jpg') {
         if (!dataUrl) {
           showToast('ডাউনলোড করার মতো ছবি নেই।', 'error');
           return;
         }
         try {
-          const ext = guessImageExt(dataUrl);
-          const safeName = filename.replace(/\.[a-z0-9]+$/i, '') + '.' + ext;
-          const link = document.createElement('a');
-          link.href = dataUrl;
-          link.download = safeName;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
+          if (String(dataUrl).startsWith('data:')) {
+            const ext = guessImageExt(dataUrl);
+            const safeName = filename.replace(/\.[a-z0-9]+$/i, '') + '.' + ext;
+            triggerAnchorDownload(dataUrl, safeName);
+            showToast('ছবি ডাউনলোড শুরু হয়েছে', 'success');
+            return;
+          }
+          const res = await fetch(dataUrl);
+          const blob = await res.blob();
+          const mimeExt = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+          const safeName = filename.replace(/\.[a-z0-9]+$/i, '') + '.' + mimeExt;
+          const blobUrl = URL.createObjectURL(blob);
+          triggerAnchorDownload(blobUrl, safeName);
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
           showToast('ছবি ডাউনলোড শুরু হয়েছে', 'success');
         } catch {
-          showToast('ছবি ডাউনলোড করা যায়নি।', 'error');
+          try {
+            window.open(dataUrl, '_blank', 'noopener,noreferrer');
+            showToast('ছবি নতুন ট্যাবে খোলা হয়েছে', 'info');
+          } catch {
+            showToast('ছবি ডাউনলোড করা যায়নি।', 'error');
+          }
         }
+      }
+
+      function readNavScroll() {
+        try {
+          const nav = document.querySelector('header nav');
+          if (nav) return Number(nav.scrollLeft) || 0;
+        } catch {}
+        try {
+          return Number(sessionStorage.getItem(NAV_SCROLL_KEY) || localStorage.getItem(NAV_SCROLL_KEY)) || 0;
+        } catch {
+          return 0;
+        }
+      }
+
+      function writeNavScroll(val) {
+        const safeVal = Math.max(0, Number(val) || 0);
+        try {
+          sessionStorage.setItem(NAV_SCROLL_KEY, String(safeVal));
+          localStorage.setItem(NAV_SCROLL_KEY, String(safeVal));
+        } catch {}
       }
 
       function calcLeaveDays(fromStr, toStr) {
@@ -515,7 +556,7 @@
             if (showFeedback) showToast('FCM ব্যাকগ্রাউন্ড পুশ টোকেন যুক্ত হয়েছে', 'success');
             return token;
           }
-        } catch (err) {
+        } catch {
           if (showFeedback) showToast('FCM টোকেন রেজিস্টার করা যায়নি', 'error');
         }
         return null;
@@ -1386,7 +1427,7 @@
                   <button type="button" id="enableNotifBtn" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white">${getNotifBadgeLabel()}</button>
                 </div>
               </div>
-              <div class="space-y-2.5 max-h-[55vh] overflow-y-auto scroll-thin pr-1">${state.messages.map(m => `<div class="p-3 rounded-xl bg-slate-900/75 border border-slate-800 flex items-start justify-between gap-3"><div class="min-w-0 flex-1 space-y-1.5"><div class="flex justify-between gap-2 text-xs"><span class="font-bold text-sky-300">${escapeHtml(m.sender)} <span class="text-slate-400 font-normal">(${escapeHtml(m.role)})</span></span><span class="text-slate-500">${escapeHtml(m.createdAt)}</span></div>${m.text ? `<p class="text-sm text-slate-100 break-words">${escapeHtml(m.text)}</p>` : ''}${m.photoData ? `<div class="space-y-1.5"><img src="${m.photoData}" alt="Message photo" data-download-name="${escapeHtml(m.id || 'rp-message')}" class="zoomable-img max-h-60 w-auto rounded-xl border border-slate-700" /><div class="no-print"><button type="button" data-download-msg-photo="${escapeHtml(m.id)}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-950/80 hover:bg-emerald-700 text-emerald-200 hover:text-white border border-emerald-500/40 transition">⬇ ছবি ডাউনলোড</button></div></div>` : ''}</div>${renderAdminDeleteBtn('data-del-message', m.id, 'ডিলিট')}</div>`).join('')}</div>
+              <div class="space-y-2.5 max-h-[55vh] overflow-y-auto scroll-thin pr-1">${state.messages.map(m => `<div class="p-3 rounded-xl bg-slate-900/75 border border-slate-800 flex items-start justify-between gap-3"><div class="min-w-0 flex-1 space-y-1.5"><div class="flex justify-between gap-2 text-xs"><span class="font-bold text-sky-300">${escapeHtml(m.sender)} <span class="text-slate-400 font-normal">(${escapeHtml(m.role)})</span></span><span class="text-slate-500">${escapeHtml(m.createdAt)}</span></div>${m.text ? `<p class="text-sm text-slate-100 break-words">${escapeHtml(m.text)}</p>` : ''}${m.photoData ? `<div class="space-y-1.5"><img src="${m.photoData}" alt="Message photo" data-download-name="${escapeHtml(m.id || 'rp-message')}" class="zoomable-img max-h-60 w-auto rounded-xl border border-slate-700" /><div class="no-print flex items-center gap-2"><button type="button" data-download-msg-photo="${escapeHtml(m.id)}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-500/40 transition">⬇ ডাউনলোড</button></div></div>` : ''}</div>${renderAdminDeleteBtn('data-del-message', m.id, 'ডিলিট')}</div>`).join('')}</div>
               <form id="sendMessageForm" class="space-y-2.5 no-print">
                 ${pendingMessagePhotoData ? `<div class="relative inline-block"><img src="${pendingMessagePhotoData}" alt="Preview" class="h-24 w-auto rounded-xl border border-sky-500/50" /><button type="button" id="clearMessagePhotoBtn" class="absolute -top-2 -right-2 bg-rose-600 text-white w-6 h-6 rounded-full text-xs font-bold">✕</button></div>` : ''}
                 <div class="flex flex-wrap gap-2">
@@ -1551,6 +1592,7 @@
         const app = document.getElementById('app');
         if (!app) return;
 
+        const prevNavScroll = readNavScroll();
         const allowedTabs = Object.keys(TAB_LABELS).filter(canAccessTab);
         const totalUnread = getTotalUnreadCount();
 
@@ -1569,7 +1611,7 @@
                 <button type="button" id="themeToggleBtn" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white">${state.theme === 'olive' ? 'Slate থিম' : 'Olive থিম'}</button>
               </div>
             </div>
-            ${state.session ? `<nav class="max-w-7xl mx-auto px-4 pb-2.5 flex gap-1.5 overflow-x-auto scroll-thin">${allowedTabs.map(t => {
+            ${state.session ? `<nav id="portalNavTabs" class="max-w-7xl mx-auto px-4 pb-2.5 flex gap-1.5 overflow-x-auto scroll-thin">${allowedTabs.map(t => {
               const badge = unreadCounts[t] || 0;
               return `<button type="button" data-tab="${t}" class="px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${state.activeTab === t ? 'accent-btn' : 'bg-slate-900/70 text-slate-300 hover:text-white'}">${TAB_LABELS[t]}${badge > 0 ? ` (${badge})` : ''}</button>`;
             }).join('')}</nav>` : ''}
@@ -1605,6 +1647,12 @@
             `;
           })() : ''}
         `;
+
+        const nav = document.getElementById('portalNavTabs');
+        if (nav) {
+          nav.scrollLeft = prevNavScroll;
+          nav.addEventListener('scroll', () => writeNavScroll(nav.scrollLeft), { passive: true });
+        }
       }
 
       document.addEventListener('click', (e) => {
@@ -1614,6 +1662,7 @@
           setTimeout(() => { isFilePickerOpen = false; }, 15000);
         }
         if (target.closest('#topNotifBarBtn')) {
+          writeNavScroll(readNavScroll());
           const targetTab = canAccessTab(latestNotifTab) ? latestNotifTab : 'messages';
           state.activeTab = targetTab;
           state.editingSoldierId = null;
@@ -1661,6 +1710,7 @@
         }
         const tabBtn = target.closest('[data-tab]');
         if (tabBtn) {
+          writeNavScroll(readNavScroll());
           const nextTab = tabBtn.getAttribute('data-tab');
           state.activeTab = nextTab;
           state.editingSoldierId = null;
@@ -2007,6 +2057,7 @@
       window.addEventListener('beforeunload', () => {
         isUnloadingPage = true;
         clearAutoLogoutTimer();
+        writeNavScroll(readNavScroll());
         if (state.session) writeSessionStorage(state.session);
         writeActiveTabStorage(state.activeTab);
         writeAdminSubStorage(state.adminSubTab);
@@ -2014,6 +2065,7 @@
 
       window.addEventListener('pagehide', (ev) => {
         clearAutoLogoutTimer();
+        writeNavScroll(readNavScroll());
         if (state.session) writeSessionStorage(state.session);
         writeActiveTabStorage(state.activeTab);
         writeAdminSubStorage(state.adminSubTab);
