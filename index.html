@@ -257,14 +257,17 @@
 
       function renderSingleMessageCard(m) {
         const delBtn = renderAdminDeleteBtn('data-del-message', m.id, 'ডিলিট');
-        const isWa = m.source === 'whatsapp' || m.role === 'WhatsApp';
-        const badgeHtml = isWa
-          ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-950/90 border border-emerald-500/40 text-emerald-300 text-[10px] font-semibold">WhatsApp</span>'
-          : '';
         const photoHtml = m.photoData
-          ? `<div class="space-y-1.5"><img src="${m.photoData}" alt="Message photo" data-download-name="${escapeHtml(m.id || 'rp-message')}" class="zoomable-img max-h-60 w-auto rounded-xl border border-slate-700" /><div class="no-print flex items-center gap-2"><button type="button" data-download-msg-photo="${escapeHtml(m.id)}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-500/40 transition">⬇ ডাউনলোড</button></div></div>`
+          ? `<div class="space-y-1.5"><img src="${m.photoData}" alt="Message photo" data-download-name="${escapeHtml(m.id || 'rp-message')}" class="zoomable-img max-h-60 w-auto rounded-xl border border-slate-700" /></div>`
           : '';
-        return `<div data-msg-id="${escapeHtml(m.id)}" class="p-3 rounded-xl bg-slate-900/75 border border-slate-800 flex items-start justify-between gap-3"><div class="min-w-0 flex-1 space-y-1.5"><div class="flex justify-between gap-2 text-xs"><span class="font-bold text-sky-300">${escapeHtml(m.sender)} <span class="text-slate-400 font-normal">(${escapeHtml(m.role)})</span>${badgeHtml}</span><span class="text-slate-500">${escapeHtml(m.createdAt)}</span></div>${m.text ? `<p class="text-sm text-slate-100 break-words">${escapeHtml(m.text)}</p>` : ''}${photoHtml}</div>${delBtn}</div>`;
+        const actionButtons = [
+          m.photoData
+            ? `<button type="button" data-download-msg-photo="${escapeHtml(m.id)}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-500/40 transition">⬇ ডাউনলোড</button>`
+            : '',
+          `<button type="button" data-share-wa-msg="${escapeHtml(m.id)}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-green-700 hover:bg-green-600 text-white border border-green-500/40 transition">WhatsApp শেয়ার</button>`
+        ].filter(Boolean).join('');
+
+        return `<div data-msg-id="${escapeHtml(m.id)}" class="p-3 rounded-xl bg-slate-900/75 border border-slate-800 flex items-start justify-between gap-3"><div class="min-w-0 flex-1 space-y-1.5"><div class="flex justify-between gap-2 text-xs"><span class="font-bold text-sky-300">${escapeHtml(m.sender)} <span class="text-slate-400 font-normal">(${escapeHtml(m.role)})</span></span><span class="text-slate-500">${escapeHtml(m.createdAt)}</span></div>${m.text ? `<p class="text-sm text-slate-100 break-words">${escapeHtml(m.text)}</p>` : ''}${photoHtml}<div class="no-print flex flex-wrap items-center gap-2 pt-0.5">${actionButtons}</div></div>${delBtn}</div>`;
       }
 
       function appendNewMessagesOnly() {
@@ -299,22 +302,31 @@
         }
       }
 
-      function guessImageExt(dataUrl) {
-        const match = String(dataUrl || '').match(/^data:image\/([a-zA-Z0-9+.-]+);/);
-        if (!match) return 'jpg';
-        const raw = match[1].toLowerCase();
-        if (raw === 'jpeg') return 'jpg';
-        if (raw === 'svg+xml') return 'svg';
-        return raw;
+      function dataUrlToBlob(dataUrl) {
+        const parts = String(dataUrl || '').split(',');
+        if (parts.length < 2) return null;
+        const mimeMatch = parts[0].match(/data:([^;]+);base64/i);
+        const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+        const binary = atob(parts[1]);
+        const len = binary.length;
+        const bytes = new Uint8Array(len);
+        for (let i = 0; i < len; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        return new Blob([bytes], { type: mime });
       }
 
       function triggerAnchorDownload(href, filename) {
         const link = document.createElement('a');
         link.href = href;
         link.download = filename;
+        link.rel = 'noopener noreferrer';
+        link.style.display = 'none';
         document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+        setTimeout(() => {
+          if (link.parentNode) link.parentNode.removeChild(link);
+        }, 1000);
       }
 
       async function downloadImageData(dataUrl, filename = 'rp-message-photo.jpg') {
@@ -324,24 +336,36 @@
         }
         try {
           if (String(dataUrl).startsWith('data:')) {
-            const ext = guessImageExt(dataUrl);
-            const safeName = filename.replace(/\.[a-z0-9]+$/i, '') + '.' + ext;
-            triggerAnchorDownload(dataUrl, safeName);
-            showToast('ছবি ডাউনলোড শুরু হয়েছে', 'success');
-            return;
+            const blob = dataUrlToBlob(dataUrl);
+            if (blob) {
+              const mimeExt = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg').split('+')[0];
+              const safeName = filename.replace(/\.[a-z0-9]+$/i, '') + '.' + mimeExt;
+              const blobUrl = URL.createObjectURL(blob);
+              triggerAnchorDownload(blobUrl, safeName);
+              setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+              showToast('ছবি ডাউনলোড শুরু হয়েছে', 'success');
+              return;
+            }
           }
-          const res = await fetch(dataUrl);
+
+          const res = await fetch(dataUrl, { mode: 'cors' });
+          if (!res.ok) throw new Error('Fetch failed');
           const blob = await res.blob();
-          const mimeExt = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+          const mimeExt = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg').split('+')[0];
           const safeName = filename.replace(/\.[a-z0-9]+$/i, '') + '.' + mimeExt;
           const blobUrl = URL.createObjectURL(blob);
           triggerAnchorDownload(blobUrl, safeName);
-          setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
           showToast('ছবি ডাউনলোড শুরু হয়েছে', 'success');
         } catch {
           try {
-            window.open(dataUrl, '_blank', 'noopener,noreferrer');
-            showToast('ছবি নতুন ট্যাবে খোলা হয়েছে', 'info');
+            const win = window.open('', '_blank', 'noopener,noreferrer');
+            if (win) {
+              win.document.write(`<img src="${escapeHtml(dataUrl)}" style="max-width:100%;height:auto;" />`);
+              showToast('ছবি নতুন ট্যাবে খোলা হয়েছে; চেপে ধরে সেভ করুন', 'info');
+            } else {
+              showToast('পপ-আপ ব্লক করা আছে, ছবি ডাউনলোড করা যায়নি', 'error');
+            }
           } catch {
             showToast('ছবি ডাউনলোড করা যায়নি।', 'error');
           }
@@ -439,6 +463,37 @@
         try {
           window.open(waUrl, '_blank', 'noopener,noreferrer');
           showToast('WhatsApp হাজিরা স্টেট প্রস্তুত হয়েছে', 'success');
+        } catch {
+          showToast('WhatsApp খোলা যায়নি, টেক্সট কপি করা হয়েছে', 'info');
+        }
+      }
+
+      function buildMessageWhatsappShareText(m) {
+        const lines = [
+          `*${state.settings.portalTitle} — মেসেজ*`,
+          `প্রেরক: ${m?.sender || 'সদস্য'} (${m?.role || 'RP'})`,
+          `সময়: ${m?.createdAt || ''}`,
+          ''
+        ];
+        if (m?.text) lines.push(String(m.text).trim());
+        if (m?.photoData) {
+          lines.push('', '[মেসেজে একটি ছবি সংযুক্ত আছে — পোর্টাল থেকে ডাউনলোড করে পাঠান]');
+        }
+        return lines.join('\n').trim();
+      }
+
+      function shareMessageToWhatsapp(msgId) {
+        const msg = (state.messages || []).find(m => String(m?.id) === String(msgId));
+        if (!msg) {
+          showToast('মেসেজটি খুঁজে পাওয়া যায়নি।', 'error');
+          return;
+        }
+        const text = buildMessageWhatsappShareText(msg);
+        copyTextFallback(text);
+        const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
+        try {
+          window.open(waUrl, '_blank', 'noopener,noreferrer');
+          showToast('WhatsApp শেয়ার প্রস্তুত হয়েছে', 'success');
         } catch {
           showToast('WhatsApp খোলা যায়নি, টেক্সট কপি করা হয়েছে', 'info');
         }
@@ -1926,11 +1981,21 @@
         }
         const dlMsgBtn = target.closest('[data-download-msg-photo]');
         if (dlMsgBtn) {
+          e.preventDefault();
+          e.stopPropagation();
           const msgId = dlMsgBtn.getAttribute('data-download-msg-photo');
-          const msg = (state.messages || []).find(m => m.id === msgId);
-          if (msg && msg.photoData) {
-            downloadImageData(msg.photoData, `rp-message-${msg.id}.jpg`);
-          }
+          const msg = (state.messages || []).find(m => String(m?.id) === String(msgId));
+          const cardImg = dlMsgBtn.closest('[data-msg-id]')?.querySelector('img');
+          const imgSrc = msg?.photoData || cardImg?.getAttribute('src') || '';
+          downloadImageData(imgSrc, `rp-message-${msgId || Date.now()}.jpg`);
+          return;
+        }
+        const waMsgBtn = target.closest('[data-share-wa-msg]');
+        if (waMsgBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          const msgId = waMsgBtn.getAttribute('data-share-wa-msg');
+          shareMessageToWhatsapp(msgId);
           return;
         }
         if (target.closest('#lightboxDownloadBtn')) {
