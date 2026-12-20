@@ -277,7 +277,7 @@
 
       // ---------------- Ringtone & WebRTC Call Engine ----------------
       function getRingtonePref() {
-        try { return localStorage.getItem(RINGTONE_PREF_KEY) || 'classic'; } catch { return 'classic'; }
+        try { return localStorage.getItem(RINGTONE_PREF_KEY) || 'samsung'; } catch { return 'samsung'; }
       }
       function setRingtonePref(mode) {
         try { localStorage.setItem(RINGTONE_PREF_KEY, mode); } catch {}
@@ -307,27 +307,48 @@
           const AudioCtx = window.AudioContext || window.webkitAudioContext;
           const ctx = new AudioCtx();
           const now = ctx.currentTime;
-          const tone = (freq, start, dur, type = 'sine', vol = 0.14) => {
+          const note = (freq, start, dur, type = 'triangle', vol = 0.16) => {
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
             osc.type = type;
             osc.frequency.setValueAtTime(freq, now + start);
-            gain.gain.setValueAtTime(vol, now + start);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + start + dur);
+            gain.gain.setValueAtTime(0.0001, now + start);
+            gain.gain.exponentialRampToValueAtTime(vol, now + start + 0.03);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
             osc.connect(gain); gain.connect(ctx.destination);
-            osc.start(now + start); osc.stop(now + start + dur);
+            osc.start(now + start); osc.stop(now + start + dur + 0.04);
           };
-          if (mode === 'tactical') {
-            tone(980, 0.0, 0.12, 'square', 0.08);
-            tone(1320, 0.16, 0.14, 'square', 0.08);
+
+          if (mode === 'samsung') {
+            const seq = [
+              [587.33, 0.00, 0.24], [739.99, 0.20, 0.24], [880.00, 0.40, 0.28], [1174.66, 0.64, 0.40],
+              [1046.50, 1.08, 0.24], [880.00, 1.32, 0.26], [987.77, 1.58, 0.30], [1174.66, 1.90, 0.65]
+            ];
+            seq.forEach(([f, s, d]) => note(f, s, d, 'triangle', 0.18));
+          } else if (mode === 'iphone') {
+            const seq = [
+              [523.25, 0.00, 0.22], [659.25, 0.18, 0.22], [783.99, 0.36, 0.25], [1046.50, 0.56, 0.35],
+              [987.77, 0.92, 0.22], [783.99, 1.14, 0.25], [880.00, 1.38, 0.32], [1046.50, 1.72, 0.55]
+            ];
+            seq.forEach(([f, s, d]) => note(f, s, d, 'sine', 0.17));
+          } else if (mode === 'tactical') {
+            const seq = [
+              [880, 0.0, 0.18], [1174.66, 0.22, 0.18], [880, 0.46, 0.18], [1318.5, 0.70, 0.35],
+              [880, 1.25, 0.18], [1174.66, 1.47, 0.18], [1567.98, 1.72, 0.45]
+            ];
+            seq.forEach(([f, s, d]) => note(f, s, d, 'square', 0.09));
           } else if (mode === 'pulse') {
-            tone(520, 0.0, 0.22, 'triangle', 0.16);
-            tone(780, 0.24, 0.22, 'triangle', 0.16);
+            const seq = [
+              [440, 0.0, 0.35], [554.37, 0.38, 0.35], [659.25, 0.76, 0.45], [880, 1.25, 0.65]
+            ];
+            seq.forEach(([f, s, d]) => note(f, s, d, 'sine', 0.16));
           } else {
-            tone(740, 0.0, 0.18, 'sine', 0.15);
-            tone(880, 0.2, 0.25, 'sine', 0.15);
+            const seq = [
+              [740, 0.0, 0.24], [880, 0.26, 0.28], [740, 0.60, 0.24], [987.77, 0.88, 0.55]
+            ];
+            seq.forEach(([f, s, d]) => note(f, s, d, 'sine', 0.16));
           }
-          setTimeout(() => ctx.close().catch(() => {}), 900);
+          setTimeout(() => ctx.close().catch(() => {}), 3200);
         } catch {}
       }
       function startRingLoop() {
@@ -335,13 +356,38 @@
         const mode = getRingtonePref();
         if (mode === 'silent') return;
         playSingleRingPattern(mode);
+        const intervalMs = mode === 'custom' ? 6000 : 3400;
         ringLoopTimer = setInterval(() => {
-          if (!activeCall || activeCall.status !== 'ringing' || activeCall.direction !== 'incoming') {
+          const canRing = activeCall && (
+            (activeCall.direction === 'incoming' && activeCall.status === 'ringing') ||
+            (activeCall.direction === 'outgoing' && (activeCall.status === 'calling' || activeCall.status === 'ringing'))
+          );
+          if (!canRing) {
             stopRingTone();
             return;
           }
           playSingleRingPattern(getRingtonePref());
-        }, mode === 'custom' ? 4500 : 1800);
+        }, intervalMs);
+      }
+
+      let callTimerInterval = null;
+
+      function formatCallDuration(sec) {
+        const m = String(Math.floor(sec / 60)).padStart(2, '0');
+        const s = String(sec % 60).padStart(2, '0');
+        return `${m}:${s}`;
+      }
+
+      function ensureCallTimer() {
+        if (callTimerInterval) { clearInterval(callTimerInterval); callTimerInterval = null; }
+        if (!activeCall || activeCall.status !== 'connected') return;
+        if (!activeCall.connectedAt) activeCall.connectedAt = Date.now();
+        callTimerInterval = setInterval(() => {
+          const el = document.getElementById('callDurationText');
+          if (el && activeCall?.connectedAt) {
+            el.textContent = formatCallDuration(Math.floor((Date.now() - activeCall.connectedAt) / 1000));
+          }
+        }, 1000);
       }
 
       function getCallableUsers() {
@@ -367,34 +413,54 @@
       function renderCallOverlay() {
         let overlay = document.getElementById('callOverlay');
         if (!activeCall) {
+          if (callTimerInterval) { clearInterval(callTimerInterval); callTimerInterval = null; }
           if (overlay) overlay.remove();
           return;
         }
         if (!overlay) {
           overlay = document.createElement('div');
           overlay.id = 'callOverlay';
-          overlay.className = 'fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 no-print';
+          overlay.className = 'fixed inset-0 z-50 bg-slate-950/92 backdrop-blur-lg flex items-center justify-center p-4 no-print';
           document.body.appendChild(overlay);
         }
+
         const isIncomingRing = activeCall.direction === 'incoming' && activeCall.status === 'ringing';
+        const isOutgoingRinging = activeCall.direction === 'outgoing' && (activeCall.status === 'calling' || activeCall.status === 'ringing');
+        const statusLabel = isIncomingRing
+          ? 'ইনকামিং অডিও কল আসছে...'
+          : activeCall.status === 'connected'
+            ? 'কল সংযুক্ত (লাইভ)'
+            : activeCall.status === 'rejected'
+              ? 'কল রিজেক্ট করা হয়েছে'
+              : activeCall.status === 'ended'
+                ? 'কল কেটে গেছে'
+                : 'কল যাচ্ছে... রিং হচ্ছে';
+
         overlay.innerHTML = `
-          <div class="glass-card max-w-sm w-full p-6 text-center space-y-5 border border-sky-500/40">
-            <div class="w-16 h-16 mx-auto rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-2xl ${isIncomingRing ? 'animate-bounce' : ''}">📞</div>
-            <div>
-              <p class="text-xs uppercase tracking-wider text-sky-400">${isIncomingRing ? 'ইনকামিং অডিও কল' : activeCall.status === 'connected' ? 'কল সংযুক্ত' : 'কল হচ্ছে...'}</p>
-              <h3 class="text-xl font-bold text-white mt-1">${escapeHtml(activeCall.peerName)}</h3>
+          <div class="glass-card max-w-sm w-full p-7 text-center space-y-6 border border-sky-400/40 shadow-2xl">
+            <div class="relative w-24 h-24 mx-auto flex items-center justify-center">
+              ${(isIncomingRing || isOutgoingRinging) ? '<span class="absolute inset-0 rounded-full bg-emerald-500/25 animate-ping"></span>' : ''}
+              <div class="relative w-20 h-20 rounded-full bg-emerald-500/20 border-2 border-emerald-400/60 flex items-center justify-center text-3xl">📞</div>
             </div>
-            <div class="flex items-center justify-center gap-3">
+            <div class="space-y-1">
+              <p class="text-xs uppercase tracking-wider font-semibold ${activeCall.status === 'connected' ? 'text-emerald-400' : 'text-amber-300'}">${escapeHtml(statusLabel)}</p>
+              <h3 class="text-xl font-bold text-white">${escapeHtml(activeCall.peerName)}</h3>
+              <p id="callDurationText" class="text-sm font-mono text-sky-300">
+                ${activeCall.status === 'connected' ? formatCallDuration(Math.floor((Date.now() - (activeCall.connectedAt || Date.now())) / 1000)) : 'RTC Audio Signal'}
+              </p>
+            </div>
+            <div class="flex items-center justify-center gap-3 pt-1">
               ${isIncomingRing ? `
-                <button type="button" id="acceptCallBtn" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">রিসিভ</button>
-                <button type="button" id="rejectCallBtn" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold">রিজেক্ট</button>
+                <button type="button" id="acceptCallBtn" class="px-6 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-lg">রিসিভ</button>
+                <button type="button" id="rejectCallBtn" class="px-6 py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold shadow-lg">রিজেক্ট</button>
               ` : `
-                <button type="button" id="muteCallBtn" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold">${activeCall.muted ? 'Unmute' : 'Mute'}</button>
-                <button type="button" id="endCallBtn" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold">কল কাটুন</button>
+                <button type="button" id="muteCallBtn" class="px-4 py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white font-semibold border border-slate-700">${activeCall.muted ? '🔇 Unmute' : '🎙️ Mute'}</button>
+                <button type="button" id="endCallBtn" class="px-6 py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold shadow-lg">📵 কল কাটুন</button>
               `}
             </div>
           </div>
         `;
+        ensureCallTimer();
         document.getElementById('acceptCallBtn')?.addEventListener('click', acceptIncomingCall);
         document.getElementById('rejectCallBtn')?.addEventListener('click', () => endCall(true));
         document.getElementById('muteCallBtn')?.addEventListener('click', toggleMute);
@@ -426,7 +492,9 @@
         };
         connection.onconnectionstatechange = () => {
           if (connection.connectionState === 'connected' && activeCall) {
+            stopRingTone();
             activeCall.status = 'connected';
+            activeCall.connectedAt = activeCall.connectedAt || Date.now();
             renderCallOverlay();
           }
         };
@@ -443,6 +511,7 @@
           await setupLocalAudio();
           const callId = `call_${Date.now()}_${encodeURIComponent(me)}_to_${encodeURIComponent(targetUserId)}`;
           activeCall = { callId, peerId: targetUserId, peerName: getUserLabel(targetUserId), direction: 'outgoing', status: 'calling', muted: false };
+          startRingLoop();
           renderCallOverlay();
           pc = createPeerConnection(callId);
           const offer = await pc.createOffer();
@@ -482,6 +551,7 @@
             body: JSON.stringify({ status: 'connected', answer: answer.toJSON() })
           });
           activeCall.status = 'connected';
+          activeCall.connectedAt = Date.now();
           renderCallOverlay();
         } catch {
           showToast('কল রিসিভ করতে সমস্যা হয়েছে।', 'error');
@@ -512,6 +582,7 @@
 
       function cleanupCall(showMsg = false) {
         stopRingTone();
+        if (callTimerInterval) { clearInterval(callTimerInterval); callTimerInterval = null; }
         if (pc) { try { pc.close(); } catch {} pc = null; }
         if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
         const audioEl = document.getElementById('remoteAudio');
@@ -553,10 +624,18 @@
 
           if (activeCall && calls[activeCall.callId]) {
             const c = calls[activeCall.callId];
-            if (c.status === 'ended' || c.status === 'rejected') { cleanupCall(true); return; }
+            if (c.status === 'ended' || c.status === 'rejected') {
+              stopRingTone();
+              activeCall.status = c.status;
+              renderCallOverlay();
+              setTimeout(() => cleanupCall(true), 1100);
+              return;
+            }
             if (activeCall.direction === 'outgoing' && c.answer && pc && !pc.currentRemoteDescription) {
+              stopRingTone();
               await pc.setRemoteDescription(new RTCSessionDescription(c.answer));
               activeCall.status = 'connected';
+              activeCall.connectedAt = Date.now();
               renderCallOverlay();
             }
             if (c.candidates && pc && pc.remoteDescription) {
@@ -602,6 +681,8 @@
               <div class="flex flex-wrap items-center gap-2 text-xs border-t border-slate-800 pt-3">
                 <span class="text-sky-300 font-semibold">🔔 রিংটোন:</span>
                 <select id="ringtoneSelect" class="surface-input border border-slate-700 rounded-lg px-2.5 py-1.5 text-white">
+                  <option value="samsung">Samsung Melody (বড়)</option>
+                  <option value="iphone">iPhone Reflection (বড়)</option>
                   <option value="classic">Classic Ring</option>
                   <option value="tactical">Tactical Beep</option>
                   <option value="pulse">Alert Pulse</option>
@@ -1663,6 +1744,9 @@
             }).join('')}</nav>` : ''}
           </header>
           <main class="max-w-7xl w-full mx-auto px-4 py-5 flex-1">${renderTabContent()}</main>
+          <footer class="max-w-7xl w-full mx-auto px-4 py-3 text-center text-xs text-slate-400 border-t border-slate-800/80 no-print">
+            Creator By MD RASHEL AHMED
+          </footer>
           ${approveRequestModalId ? (() => {
             const req = state.requests.find(x => x.id === approveRequestModalId);
             if (!req) return '';
