@@ -2326,14 +2326,8 @@
 
           const renderHomeDetailPanel = () => {
             if (!state.homeDetailCard) return '';
-            if (state.homeDetailCard === 'soldiers') {
-              return `<div class="glass-card p-4 space-y-2.5"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-white">মোট সৈনিকের তালিকা (${state.soldiers.length} জন)</h3><button type="button" data-close-home-detail class="text-xs text-slate-400 hover:text-white">বন্ধ করুন</button></div><div class="grid sm:grid-cols-2 md:grid-cols-3 gap-2">${state.soldiers.map(s => { const effSt = computeEffectiveSoldierStatus(s, today); const p = sanitizeImgSrc(s.photoData); return `<div class="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs flex items-center gap-2.5">${p ? `<img src="${escapeHtml(p)}" class="zoomable-img w-9 h-9 rounded-lg object-cover border border-slate-700 shrink-0" />` : '<div class="w-9 h-9 rounded-lg bg-slate-800 flex items-center justify-center shrink-0">👤</div>'}<div><div class="font-semibold text-white">${escapeHtml(s.rank)} ${escapeHtml(s.name)}</div><div class="text-slate-400">${escapeHtml(s.armyNo || s.id)} • ${escapeHtml(s.batch || '-')} • ${escapeHtml(effSt)}</div></div></div>`; }).join('')}</div></div>`;
-            }
             if (state.homeDetailCard === 'duties') {
               return `<div class="glass-card p-4 space-y-2.5"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-white">চলমান ডিউটি (${state.dutyList.length})</h3><button type="button" data-close-home-detail class="text-xs text-slate-400 hover:text-white">বন্ধ করুন</button></div><div class="space-y-1.5 text-xs">${state.dutyList.map(d => `<div class="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 flex justify-between"><span><strong class="text-white">${escapeHtml(d.soldierName)}</strong> • ${escapeHtml(d.dutyType || 'আরপি')} — ${escapeHtml(d.location)}</span><span class="text-sky-300">${escapeHtml(d.shift)}</span></div>`).join('')}</div></div>`;
-            }
-            if (state.homeDetailCard === 'orders') {
-              return `<div class="glass-card p-4 space-y-2.5"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-white">সর্বশেষ আদেশসমূহ</h3><button type="button" data-close-home-detail class="text-xs text-slate-400 hover:text-white">বন্ধ করুন</button></div><div class="space-y-2 text-xs">${state.todaysOrders.map(o => `<div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800"><div class="font-bold text-amber-300">${escapeHtml(o.title)}</div><div class="text-slate-300 mt-0.5">${escapeHtml(o.detail)}</div></div>`).join('')}</div></div>`;
             }
             if (state.homeDetailCard === 'requests') {
               return `<div class="glass-card p-4 space-y-2.5"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-white">পেন্ডিং রিকোয়েস্ট (${pendingReq})</h3><button type="button" data-close-home-detail class="text-xs text-slate-400 hover:text-white">বন্ধ করুন</button></div><div class="space-y-1.5 text-xs">${pendingReqList.length ? pendingReqList.map(r => `<div class="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800"><strong class="text-white">${escapeHtml(r.soldierName)}</strong> — ${escapeHtml(r.type)}: ${escapeHtml(r.reason)}</div>`).join('') : '<div class="text-slate-400">কোনো পেন্ডিং রিকোয়েস্ট নেই।</div>'}</div></div>`;
@@ -2382,16 +2376,12 @@
               </div>
 
               <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <button type="button" data-home-card="soldiers" class="glass-card p-4 text-left hover:border-sky-400/50 transition"><div class="text-xs text-slate-400">মোট সৈনিক</div><div class="text-2xl font-bold text-white mt-1">${state.soldiers.length}</div><div class="text-[11px] text-emerald-400 mt-1">অন ডিউটি: ${onDutyCount}</div></button>
+                <button type="button" data-home-module="soldiers" class="glass-card p-4 text-left hover:border-sky-400/50 transition"><div class="text-xs text-slate-400">মোট সৈনিক</div><div class="text-2xl font-bold text-white mt-1">${state.soldiers.length}</div><div class="text-[11px] text-emerald-400 mt-1">অন ডিউটি: ${onDutyCount}</div></button>
                 <button type="button" data-home-card="duties" class="glass-card p-4 text-left hover:border-sky-400/50 transition"><div class="text-xs text-slate-400">বরাদ্দকৃত ডিউটি</div><div class="text-2xl font-bold text-sky-400 mt-1">${state.dutyList.length}</div><div class="text-[11px] text-slate-400 mt-1">পোস্ট সক্রিয়</div></button>
-                <button type="button" data-home-card="orders" class="glass-card p-4 text-left hover:border-sky-400/50 transition"><div class="text-xs text-slate-400">আজকের আদেশ</div><div class="text-2xl font-bold text-amber-400 mt-1">${state.todaysOrders.length}</div><div class="text-[11px] text-slate-400 mt-1">বিস্তারিত দেখুন</div></button>
+                <button type="button" data-home-module="orders" class="glass-card p-4 text-left hover:border-sky-400/50 transition"><div class="text-xs text-slate-400">আজকের আদেশ</div><div class="text-2xl font-bold text-amber-400 mt-1">${state.todaysOrders.length}</div><div class="text-[11px] text-slate-400 mt-1">বিস্তারিত দেখুন</div></button>
                 <button type="button" data-home-card="requests" class="glass-card p-4 text-left hover:border-sky-400/50 transition"><div class="text-xs text-slate-400">পেন্ডিং রিকোয়েস্ট</div><div class="text-2xl font-bold text-rose-400 mt-1">${pendingReq}</div><div class="text-[11px] text-slate-400 mt-1">অনুমোদনের অপেক্ষায়</div></button>
               </div>
               ${renderHomeDetailPanel()}
-              <div class="grid md:grid-cols-2 gap-4">
-                <div class="glass-card p-4 space-y-2.5"><h3 class="text-sm font-bold text-amber-300">সর্বশেষ আদেশ</h3>${state.todaysOrders.slice(0, 3).map(o => `<div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800"><div class="font-semibold text-sm text-white">${escapeHtml(o.title)}</div><div class="text-xs text-slate-300 mt-1">${escapeHtml(o.detail)}</div><div class="text-[11px] text-slate-500 mt-1">${escapeHtml(o.issuedBy)} • ${escapeHtml(o.createdAt)}</div></div>`).join('')}</div>
-                <div class="glass-card p-4 space-y-2.5"><h3 class="text-sm font-bold text-sky-300">সর্বশেষ রাত্রিকালীন প্রতিবেদন</h3>${state.nightReports.slice(0, 3).map(r => `<div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800"><div class="text-xs text-slate-200">${escapeHtml(r.summary)}</div><div class="text-[11px] text-slate-500 mt-1.5">${escapeHtml(r.reportedBy)} • ${escapeHtml(r.createdAt)}</div></div>`).join('')}</div>
-              </div>
             </div>
           `;
         }
