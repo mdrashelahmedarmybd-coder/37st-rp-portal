@@ -122,7 +122,7 @@
         appId: 'YOUR_APP_ID',
         vapidKey: 'YOUR_WEB_PUSH_VAPID_PUBLIC_KEY'
       };
-      const CLOUD_SYNC_INTERVAL_MS = 3000;
+      const CLOUD_SYNC_INTERVAL_MS = 4000;
       const CALL_POLL_INTERVAL_MS = 2200;
       const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
       const STORAGE_KEY = 'rp_37_st_battalion_portal_v4';
@@ -172,7 +172,7 @@
       const SHARED_SUBPATHS = [
         'roomId', 'updatedAt', 'theme', 'settings', 'soldiers', 'rpDuties',
         'dutyList', 'todaysOrders', 'nightReports', 'messages', 'attendance',
-        'rollCalls', 'requests', 'syncLogs'
+        'rollCalls', 'requests', 'callLogs', 'syncLogs'
       ];
 
       const COMMAND_ROLES = [
@@ -304,9 +304,7 @@
       function computeEffectiveSoldierStatus(soldier, dateKey = todayIso(), nowDate = new Date()) {
         if (!soldier) return 'অফ ডিউটি';
         const leaveInfo = getSoldierLeaveState(soldier, dateKey);
-        if (leaveInfo.mode === 'on_leave') {
-          return 'ছুটিতে';
-        }
+        if (leaveInfo.mode === 'on_leave') return 'ছুটিতে';
         if (leaveInfo.mode === 'expired') {
           const dutyInfo = getSoldierDutyStateForDate(soldier.id, dateKey, nowDate);
           return dutyInfo.activeNow ? 'অন ডিউটি' : 'অফ ডিউটি';
@@ -334,8 +332,7 @@
         const dutyInfo = getSoldierDutyStateForDate(soldier.id, dateKey, nowDate);
         if (dutyInfo.activeNow) return 'অন ডিউটি';
         if (dutyInfo.anyEnded) return 'অফ ডিউটি';
-        if (recorded === 'ছুটি') return 'অফ ডিউটি';
-        if (recorded === 'উপস্থিত') return 'অফ ডিউটি';
+        if (recorded === 'ছুটি' || recorded === 'উপস্থিত') return 'অফ ডিউটি';
         return recorded || 'অফ ডিউটি';
       }
 
@@ -350,6 +347,19 @@
           }
         });
         return mutated;
+      }
+
+      function syncSessionWithSoldiers() {
+        if (!state.session || state.session.role !== 'আরপি') return;
+        const found = (state.soldiers || []).find(s => s.id === state.session.id || s.armyNo === state.session.id);
+        if (found) {
+          state.session = {
+            id: found.id,
+            name: `${found.rank} ${found.name}`,
+            role: found.role || 'আরপি'
+          };
+          writeSessionStorage(state.session);
+        }
       }
 
       function createDefaultState() {
@@ -417,6 +427,7 @@
           requests: [
             { id: 'REQ-1', soldierId: 'RP-3703', soldierName: 'সৈনিক সালাম', type: 'জরুরি ছুটি', reason: 'পারিবারিক জরুরি কাজ', leaveFrom: '2026-12-20', leaveTo: '2026-12-25', leaveDays: 6, status: 'Pending', createdAt: nowBn() }
           ],
+          callLogs: [],
           syncLogs: []
         };
       }
@@ -449,17 +460,14 @@
         const active = document.activeElement;
         if (!active) return false;
         const tag = active.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
-        if (active.isContentEditable) return true;
-        return false;
+        return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable;
       }
 
       function isModalOrLoginActive() {
         if (!state.session) return true;
         if (leaveModalSoldierId || approveRequestModalId || activeCall) return true;
         const lightbox = document.getElementById('lightboxModal');
-        if (lightbox && !lightbox.classList.contains('hidden')) return true;
-        return false;
+        return Boolean(lightbox && !lightbox.classList.contains('hidden'));
       }
 
       function getRingtonePref() {
@@ -543,10 +551,7 @@
             (activeCall.direction === 'incoming' && activeCall.status === 'ringing') ||
             (activeCall.direction === 'outgoing' && (activeCall.status === 'calling' || activeCall.status === 'ringing'))
           );
-          if (!canRing) {
-            stopRingTone();
-            return;
-          }
+          if (!canRing) { stopRingTone(); return; }
           playSingleRingPattern(getRingtonePref());
         }, intervalMs);
       }
@@ -558,6 +563,18 @@
       let remoteStreamRef = null;
       let speakerGainCtx = null;
       let recordMixCtx = null;
+
+      function recordCallLogEntry(entry) {
+        if (!entry || !entry.callId) return;
+        const existing = (state.callLogs || []).find(x => x.callId === entry.callId);
+        if (existing) {
+          Object.assign(existing, entry);
+        } else {
+          state.callLogs = [entry, ...(state.callLogs || [])].slice(0, 80);
+        }
+        saveLocalState(true);
+        pushToCloud(false, ['callLogs']);
+      }
 
       async function applyAudioOutputRoute(useSpeaker) {
         const audioEl = document.getElementById('remoteAudio');
@@ -600,13 +617,10 @@
         if (!activeCall) return;
         activeCall.speakerOn = !activeCall.speakerOn;
         const route = await applyAudioOutputRoute(activeCall.speakerOn);
-        if (route === 'speaker') {
-          activeCall.audioNotice = 'লাউডস্পিকার চালু আছে।';
-          showToast('লাউডস্পিকার চালু হয়েছে', 'success');
-        } else {
-          activeCall.audioNotice = 'কানে ধরে কথা বলার (ইয়ারপিস) মোড চালু আছে।';
-          showToast('ইয়ারপিস (কানে ধরে কথা বলার) মোড চালু হয়েছে', 'info');
-        }
+        activeCall.audioNotice = route === 'speaker'
+          ? 'লাউডস্পিকার চালু আছে।'
+          : 'কানে ধরে কথা বলার (ইয়ারপিস) মোড চালু আছে।';
+        showToast(route === 'speaker' ? 'লাউডস্পিকার চালু হয়েছে' : 'ইয়ারপিস মোড চালু হয়েছে', route === 'speaker' ? 'success' : 'info');
         renderCallOverlay();
       }
 
@@ -852,6 +866,14 @@
             stopRingTone();
             activeCall.status = 'connected';
             activeCall.connectedAt = activeCall.connectedAt || Date.now();
+            recordCallLogEntry({
+              callId: activeCall.callId,
+              peerId: activeCall.peerId,
+              peerName: activeCall.peerName,
+              direction: activeCall.direction,
+              status: 'সংযুক্ত',
+              time: nowBn()
+            });
             applyAudioOutputRoute(Boolean(activeCall.speakerOn));
             renderCallOverlay();
           }
@@ -879,6 +901,14 @@
           speakerOn: false,
           audioNotice: ''
         };
+        recordCallLogEntry({
+          callId,
+          peerId: targetUserId,
+          peerName: activeCall.peerName,
+          direction: 'outgoing',
+          status: 'কল করা হয়েছে',
+          time: nowBn()
+        });
         startRingLoop();
         renderCallOverlay();
 
@@ -941,6 +971,14 @@
           }
           activeCall.status = 'connected';
           activeCall.connectedAt = Date.now();
+          recordCallLogEntry({
+            callId: activeCall.callId,
+            peerId: activeCall.peerId,
+            peerName: activeCall.peerName,
+            direction: 'incoming',
+            status: 'রিসিভড',
+            time: nowBn()
+          });
           applyAudioOutputRoute(Boolean(activeCall.speakerOn));
           renderCallOverlay();
         } catch {
@@ -964,6 +1002,18 @@
         stopRingTone();
         stopCallRecording();
         const current = activeCall;
+        if (current) {
+          const isReject = current.direction === 'incoming' && current.status === 'ringing';
+          const dur = current.connectedAt ? formatCallDuration(Math.floor((Date.now() - current.connectedAt) / 1000)) : '00:00';
+          recordCallLogEntry({
+            callId: current.callId,
+            peerId: current.peerId,
+            peerName: current.peerName,
+            direction: current.direction,
+            status: isReject ? 'রিজেক্টেড' : `সমাপ্ত (${dur})`,
+            time: nowBn()
+          });
+        }
         if (notifyRemote && current?.callId) {
           const nextStatus = (current.direction === 'incoming' && current.status === 'ringing') ? 'rejected' : 'ended';
           await fetch(`${FIREBASE_DB_BASE_URL}/rooms/${encodeURIComponent(LOCKED_ROOM_ID)}/calls/${encodeURIComponent(current.callId)}.json`, {
@@ -1007,7 +1057,7 @@
             }
           }
 
-          const entries = Object.values(calls).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          const entries = Object.values(calls).filter(Boolean).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
           if (!activeCall) {
             const incoming = (forcedCallId && calls[forcedCallId] && calls[forcedCallId].status === 'ringing')
@@ -1030,6 +1080,14 @@
                 speakerOn: false,
                 audioNotice: ''
               };
+              recordCallLogEntry({
+                callId: incoming.id,
+                peerId: incoming.callerId,
+                peerName: activeCall.peerName,
+                direction: 'incoming',
+                status: 'ইনকামিং রিং',
+                time: nowBn()
+              });
               startRingLoop();
               renderCallOverlay();
             }
@@ -1041,6 +1099,14 @@
               stopRingTone();
               stopCallRecording();
               activeCall.status = c.status;
+              recordCallLogEntry({
+                callId: activeCall.callId,
+                peerId: activeCall.peerId,
+                peerName: activeCall.peerName,
+                direction: activeCall.direction,
+                status: c.status === 'rejected' ? 'রিজেক্টেড' : 'সমাপ্ত',
+                time: nowBn()
+              });
               renderCallOverlay();
               setTimeout(() => cleanupCall(true), 1100);
               return;
@@ -1057,7 +1123,7 @@
             }
             if (c.candidates && pc && pc.remoteDescription) {
               for (const [key, item] of Object.entries(c.candidates)) {
-                if (item.from !== me && !handledSignals.has(key)) {
+                if (item && item.from !== me && !handledSignals.has(key)) {
                   handledSignals.add(key);
                   await pc.addIceCandidate(new RTCIceCandidate(item.candidate)).catch(() => {});
                 }
@@ -1096,6 +1162,7 @@
           if (!q) return true;
           return [u.id, u.armyNo, u.rank, u.name, u.phone, u.status].some(v => String(v || '').toLowerCase().includes(q));
         });
+        const recentLogs = (state.callLogs || []).slice(0, 8);
 
         return `
           <div class="space-y-4">
@@ -1155,6 +1222,29 @@
                 `;
               }).join('') : '<div class="text-center text-sm text-slate-400 py-6">কোনো নাম পাওয়া যায়নি।</div>'}
             </div>
+
+            ${recentLogs.length ? `
+              <div class="glass-card p-4 space-y-2">
+                <div class="flex items-center justify-between">
+                  <h3 class="text-sm font-bold text-sky-300">সাম্প্রতিক কল লগ</h3>
+                  ${isAdminUser() ? '<button type="button" id="clearCallLogsBtn" class="text-xs text-rose-300 hover:underline">লগ মুছুন</button>' : ''}
+                </div>
+                <div class="space-y-1.5 text-xs">
+                  ${recentLogs.map(lg => `
+                    <div class="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span class="font-semibold text-white">${escapeHtml(lg.peerName)}</span>
+                        <span class="ml-2 text-slate-400">(${lg.direction === 'incoming' ? 'ইনকামিং' : 'আউটগোইং'})</span>
+                      </div>
+                      <div class="flex items-center gap-3">
+                        <span class="text-emerald-300">${escapeHtml(lg.status)}</span>
+                        <span class="text-slate-500">${escapeHtml(lg.time || '')}</span>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
           </div>
         `;
       }
@@ -1299,11 +1389,7 @@
 
       function buildRollCallWhatsappSheet(dateKey, callType) {
         const map = state.rollCalls?.[dateKey]?.[callType] || {};
-        const present = [];
-        const leave = [];
-        const absent = [];
-        const unmarked = [];
-
+        const present = [], leave = [], absent = [], unmarked = [];
         state.soldiers.forEach((s) => {
           const val = map[s.id];
           const label = formatSoldierLabel(s);
@@ -1312,20 +1398,13 @@
           else if (val === 'অনুপস্থিত') absent.push(`${absent.length + 1}. ${label}`);
           else unmarked.push(`${unmarked.length + 1}. ${label}`);
         });
-
         return [
           `*${state.settings.portalTitle} — ${callType} (${dateKey})*`,
           `মোট: ${state.soldiers.length} | হাজির: ${present.length} | ছুটিতে: ${leave.length} | অনুপস্থিত: ${absent.length} | বাকি: ${unmarked.length}`,
-          '',
-          `*✅ হাজির (${present.length}):*`,
-          ...(present.length ? present : ['নেই']),
-          '',
-          `*🏖️ ছুটিতে (${leave.length}):*`,
-          ...(leave.length ? leave : ['নেই']),
-          '',
-          `*❌ অনুপস্থিত (${absent.length}):*`,
-          ...(absent.length ? absent : ['নেই']),
-          ...(unmarked.length ? ['', `*⏳ বাকি (${unmarked.length}):*`, ...unmarked] : [])
+          '', '*✅ হাজির (' + present.length + '):*', ...(present.length ? present : ['নেই']),
+          '', '*🏖️ ছুটিতে (' + leave.length + '):*', ...(leave.length ? leave : ['নেই']),
+          '', '*❌ অনুপস্থিত (' + absent.length + '):*', ...(absent.length ? absent : ['নেই']),
+          ...(unmarked.length ? ['', '*⏳ বাকি (' + unmarked.length + '):*', ...unmarked] : [])
         ].join('\n');
       }
 
@@ -1333,22 +1412,12 @@
         const text = buildRollCallWhatsappSheet(dateKey, callType);
         copyTextFallback(text);
         const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
-        try {
-          window.open(waUrl, '_blank', 'noopener,noreferrer');
-          showToast(`${callType} WhatsApp-এ শেয়ারের জন্য প্রস্তুত`, 'success');
-        } catch {
-          showToast('WhatsApp খোলা যায়নি, টেক্সট কপি করা হয়েছে', 'info');
-        }
+        try { window.open(waUrl, '_blank', 'noopener,noreferrer'); showToast(`${callType} WhatsApp-এ শেয়ারের জন্য প্রস্তুত`, 'success'); }
+        catch { showToast('WhatsApp খোলা যায়নি, টেক্সট কপি করা হয়েছে', 'info'); }
       }
 
       function buildNightReportWhatsappText(report) {
-        return [
-          `*${state.settings.portalTitle} — রাত্রিকালীন প্রতিবেদন*`,
-          `প্রতিবেদক: ${report.reportedBy || 'আরপি'}`,
-          `তারিখ/সময়: ${report.createdAt || ''}`,
-          '',
-          report.summary || ''
-        ].join('\n');
+        return [`*${state.settings.portalTitle} — রাত্রিকালীন প্রতিবেদন*`, `প্রতিবেদক: ${report.reportedBy || 'আরপি'}`, `তারিখ/সময়: ${report.createdAt || ''}`, '', report.summary || ''].join('\n');
       }
 
       function shareNightReportToWhatsapp(reportId) {
@@ -1357,20 +1426,12 @@
         const text = buildNightReportWhatsappText(report);
         copyTextFallback(text);
         const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
-        try {
-          window.open(waUrl, '_blank', 'noopener,noreferrer');
-          showToast('রাত্রিকালীন প্রতিবেদন WhatsApp-এ শেয়ারের জন্য প্রস্তুত', 'success');
-        } catch {
-          showToast('WhatsApp খোলা যায়নি, টেক্সট কপি করা হয়েছে', 'info');
-        }
+        try { window.open(waUrl, '_blank', 'noopener,noreferrer'); showToast('রাত্রিকালীন প্রতিবেদন WhatsApp-এ শেয়ারের জন্য প্রস্তুত', 'success'); }
+        catch { showToast('WhatsApp খোলা যায়নি, টেক্সট কপি করা হয়েছে', 'info'); }
       }
 
       function buildAttendanceWhatsappSheet(dateKey) {
-        const onDutyList = [];
-        const offDutyList = [];
-        const leaveList = [];
-        const absentList = [];
-
+        const onDutyList = [], offDutyList = [], leaveList = [], absentList = [];
         state.soldiers.forEach((s) => {
           const status = computeEffectiveAttendanceStatus(s, dateKey);
           const label = formatSoldierLabel(s);
@@ -1379,30 +1440,17 @@
               ? `${s.leaveFrom} থেকে ${s.leaveTo} পর্যন্ত (${s.leaveDays || calcLeaveDays(s.leaveFrom, s.leaveTo) || 1} দিন)`
               : 'তারিখ/দিন নির্ধারিত নয়';
             leaveList.push(`${leaveList.length + 1}. ${label} — ${leaveInfo}`);
-          } else if (status === 'অনুপস্থিত') {
-            absentList.push(`${absentList.length + 1}. ${label}`);
-          } else if (status === 'অফ ডিউটি') {
-            offDutyList.push(`${offDutyList.length + 1}. ${label}`);
-          } else {
-            onDutyList.push(`${onDutyList.length + 1}. ${label}`);
-          }
+          } else if (status === 'অনুপস্থিত') absentList.push(`${absentList.length + 1}. ${label}`);
+          else if (status === 'অফ ডিউটি') offDutyList.push(`${offDutyList.length + 1}. ${label}`);
+          else onDutyList.push(`${onDutyList.length + 1}. ${label}`);
         });
-
         return [
           `*${state.settings.portalTitle} — হাজিরা স্টেট (${dateKey})*`,
           `মোট: ${state.soldiers.length} | অন ডিউটি: ${onDutyList.length} | অফ ডিউটি: ${offDutyList.length} | ছুটিতে: ${leaveList.length} | অনুপস্থিত: ${absentList.length}`,
-          '',
-          `*✅ অন ডিউটি (${onDutyList.length}):*`,
-          ...(onDutyList.length ? onDutyList : ['নেই']),
-          '',
-          `*⏸️ অফ ডিউটি (${offDutyList.length}):*`,
-          ...(offDutyList.length ? offDutyList : ['নেই']),
-          '',
-          `*🏖️ ছুটিতে (${leaveList.length}):*`,
-          ...(leaveList.length ? leaveList : ['নেই']),
-          '',
-          `*❌ অনুপস্থিত (${absentList.length}):*`,
-          ...(absentList.length ? absentList : ['নেই'])
+          '', '*✅ অন ডিউটি (' + onDutyList.length + '):*', ...(onDutyList.length ? onDutyList : ['নেই']),
+          '', '*⏸️ অফ ডিউটি (' + offDutyList.length + '):*', ...(offDutyList.length ? offDutyList : ['নেই']),
+          '', '*🏖️ ছুটিতে (' + leaveList.length + '):*', ...(leaveList.length ? leaveList : ['নেই']),
+          '', '*❌ অনুপস্থিত (' + absentList.length + '):*', ...(absentList.length ? absentList : ['নেই'])
         ].join('\n');
       }
 
@@ -1410,12 +1458,8 @@
         const text = buildAttendanceWhatsappSheet(dateKey);
         copyTextFallback(text);
         const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
-        try {
-          window.open(waUrl, '_blank', 'noopener,noreferrer');
-          showToast('WhatsApp হাজিরা স্টেট প্রস্তুত হয়েছে', 'success');
-        } catch {
-          showToast('WhatsApp খোলা যায়নি, টেক্সট কপি করা হয়েছে', 'info');
-        }
+        try { window.open(waUrl, '_blank', 'noopener,noreferrer'); showToast('WhatsApp হাজিরা স্টেট প্রস্তুত হয়েছে', 'success'); }
+        catch { showToast('WhatsApp খোলা যায়নি, টেক্সট কপি করা হয়েছে', 'info'); }
       }
 
       function readActiveTabStorage() {
@@ -1426,9 +1470,7 @@
         try {
           const v = sessionStorage.getItem(ACTIVE_TAB_KEY) || localStorage.getItem(ACTIVE_TAB_KEY);
           return v && TAB_LABELS[v] ? v : 'home';
-        } catch {
-          return 'home';
-        }
+        } catch { return 'home'; }
       }
 
       function writeActiveTabStorage(tab) {
@@ -1440,11 +1482,8 @@
       }
 
       function readAdminSubStorage() {
-        try {
-          return sessionStorage.getItem(ADMIN_SUB_KEY) || localStorage.getItem(ADMIN_SUB_KEY) || 'ids';
-        } catch {
-          return 'ids';
-        }
+        try { return sessionStorage.getItem(ADMIN_SUB_KEY) || localStorage.getItem(ADMIN_SUB_KEY) || 'ids'; }
+        catch { return 'ids'; }
       }
 
       function writeAdminSubStorage(sub) {
@@ -1540,6 +1579,7 @@
 
       let state = loadLocalState();
       syncScheduleStatusesInState();
+      syncSessionWithSoldiers();
       let cloudOnline = false;
       let lastSyncTime = 'এখনও হয়নি';
       let isSyncing = false;
@@ -1642,10 +1682,7 @@
             });
           }
           const messaging = firebaseGlobal.messaging();
-          const token = await messaging.getToken({
-            vapidKey: FCM_CONFIG.vapidKey,
-            serviceWorkerRegistration: reg
-          });
+          const token = await messaging.getToken({ vapidKey: FCM_CONFIG.vapidKey, serviceWorkerRegistration: reg });
           if (token) {
             await saveFcmTokenToDatabase(token);
             if (!messaging.__rpForegroundBound) {
@@ -1662,13 +1699,9 @@
                 playNotificationBeep();
                 showToast(`${title}: ${body}`, 'info');
                 showSystemPhoneNotification(title, body, `fcm-${Date.now()}`, tab);
-                if (tab === 'messages' && !isModalOrLoginActive() && appendNewMessagesOnly()) {
-                  patchHeaderAndBadgesOnly();
-                } else if (!isUserTypingOrFocused() && !isModalOrLoginActive()) {
-                  render();
-                } else {
-                  patchHeaderAndBadgesOnly();
-                }
+                if (tab === 'messages' && !isModalOrLoginActive() && appendNewMessagesOnly()) patchHeaderAndBadgesOnly();
+                else if (!isUserTypingOrFocused() && !isModalOrLoginActive()) render();
+                else patchHeaderAndBadgesOnly();
               });
             }
             if (showFeedback) showToast('FCM ব্যাকগ্রাউন্ড পুশ টোকেন যুক্ত হয়েছে', 'success');
@@ -1789,27 +1822,7 @@
       }
 
       function compressImageFile(file, maxWidth = 1024, quality = 0.78) {
-        return new Promise((resolve, reject) => {
-          if (file.size > MAX_PHOTO_BYTES) return reject(new Error('FILE_TOO_LARGE'));
-          const reader = new FileReader();
-          reader.onload = () => {
-            const img = new Image();
-            img.onload = () => {
-              const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-              const canvas = document.createElement('canvas');
-              canvas.width = Math.max(1, Math.round(img.width * scale));
-              canvas.height = Math.max(1, Math.round(img.height * scale));
-              const ctx = canvas.getContext('2d');
-              if (!ctx) { resolve(String(reader.result || '')); return; }
-              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-              const out = canvas.toDataURL('image/jpeg', quality);
-              if (!isSafeImageDataUrl(out)) return reject(new Error('INVALID_IMAGE'));
-              resolve(out);
-            };
-            img.onerror = reject; img.src = String(reader.result || '');
-          };
-          reader.onerror = reject; reader.readAsDataURL(file);
-        });
+        return processAvatarFile(file, maxWidth, quality);
       }
 
       function showSystemPhoneNotification(title, body, tag, tab) {
@@ -2011,9 +2024,7 @@
         const payload = sharedPayload(state);
         const body = {};
         paths.forEach(p => {
-          if (Object.prototype.hasOwnProperty.call(payload, p)) {
-            body[p] = payload[p];
-          }
+          if (Object.prototype.hasOwnProperty.call(payload, p)) body[p] = payload[p];
         });
         body.roomId = LOCKED_ROOM_ID;
         body.updatedAt = state.updatedAt;
@@ -2037,13 +2048,6 @@
         finally { isSyncing = false; if (manual && !isUserTypingOrFocused() && !isModalOrLoginActive()) render(); }
       }
 
-      function mergeRemoteCollectionById(localArr, remoteArr) {
-        const map = new Map();
-        (Array.isArray(localArr) ? localArr : []).forEach(item => { if (item && item.id) map.set(item.id, item); });
-        (Array.isArray(remoteArr) ? remoteArr : []).forEach(item => { if (item && item.id) map.set(item.id, item); });
-        return Array.from(map.values());
-      }
-
       async function pullFromCloud(manual = false) {
         if (isSyncing) return;
         enforceLockedRoom(); isSyncing = true;
@@ -2056,9 +2060,8 @@
             const prevSnapshot = Object.assign({}, state);
             const remoteUpdated = Number(remote.updatedAt || 0);
             const localUpdated = Number(state.updatedAt || 0);
-            const hasRemoteDiff = remoteUpdated !== localUpdated || JSON.stringify(remote.messages || []).length !== JSON.stringify(state.messages || []).length;
 
-            if (hasRemoteDiff) {
+            if (remoteUpdated > localUpdated) {
               const localSession = state.session || readSessionStorage();
               const localTab = state.activeTab || readActiveTabStorage();
               const localAdminSub = state.adminSubTab || readAdminSubStorage();
@@ -2069,28 +2072,20 @@
               const localRollType = state.rollCallType;
               const localDutyType = state.selectedDutyType;
 
-              const mergedMessages = remoteUpdated > localUpdated
-                ? (remote.messages || state.messages)
-                : mergeRemoteCollectionById(state.messages, remote.messages);
-              const mergedAttendance = Object.assign({}, state.attendance || {}, remote.attendance || {});
-              const mergedRollCalls = Object.assign({}, state.rollCalls || {}, remote.rollCalls || {});
-
               state = Object.assign(createDefaultState(), state, remote, {
                 roomId: LOCKED_ROOM_ID, session: localSession, activeTab: localTab,
                 adminSubTab: localAdminSub, theme: remote.theme || localTheme,
                 callDirectoryFilter: localCallFilter, callSearch: localCallSearch,
                 rollCallDate: localRollDate, rollCallType: localRollType,
                 selectedDutyType: localDutyType, editingSoldierId: null,
-                messages: mergedMessages,
-                attendance: mergedAttendance,
-                rollCalls: mergedRollCalls,
-                updatedAt: Math.max(remoteUpdated, localUpdated),
+                updatedAt: remoteUpdated,
                 settings: Object.assign(createDefaultState().settings, remote.settings || {}, {
                   passwords: Object.assign(createDefaultState().settings.passwords, remote.settings?.passwords || {}),
                   commandAvatars: Object.assign(createDefaultState().settings.commandAvatars, remote.settings?.commandAvatars || {})
                 })
               });
               syncScheduleStatusesInState();
+              syncSessionWithSoldiers();
               pendingCommandAvatars = Object.assign({ 'অ্যাডমিন': '', 'আরপি টু আইসি': '', 'আরপি এনসিও': '' }, state.settings?.commandAvatars || {});
               saveLocalState(false);
               const diff = scanIncomingFeedUpdates(prevSnapshot, state);
@@ -2099,9 +2094,14 @@
               else patchHeaderAndBadgesOnly();
               if (manual) showToast('ক্লাউড থেকে নতুন ডেটা আপডেট হয়েছে', 'success');
             } else {
-              syncScheduleStatusesInState();
+              const scheduleChanged = syncScheduleStatusesInState();
               scanIncomingFeedUpdates(prevSnapshot, Object.assign({}, state, remote));
-              if (manual) { showToast('ইতোমধ্যে সর্বশেষ ডেটা রয়েছে', 'info'); if (!isUserTypingOrFocused() && !isModalOrLoginActive()) render(); }
+              if (manual) {
+                showToast('ইতোমধ্যে সর্বশেষ ডেটা রয়েছে', 'info');
+                if (!isUserTypingOrFocused() && !isModalOrLoginActive()) render();
+              } else if (scheduleChanged && !isUserTypingOrFocused() && !isModalOrLoginActive()) {
+                render();
+              }
             }
           } else { hasInitializedFeeds = true; }
         } catch { cloudOnline = false; hasInitializedFeeds = true; if (manual) showToast('ক্লাউড থেকে ডেটা আনা যায়নি', 'error'); }
@@ -2111,6 +2111,7 @@
       function mutateAndSync(mutator, toastMsg, paths = SHARED_SUBPATHS) {
         mutator();
         syncScheduleStatusesInState();
+        syncSessionWithSoldiers();
         enforceLockedRoom();
         state.updatedAt = Date.now();
         saveLocalState(true);
@@ -2563,6 +2564,14 @@
                       `;
                     }).join('')}
                   </div>
+                  <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 border-t border-slate-800">
+                    ${state.soldiers.map(s => `
+                      <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 text-xs space-y-1.5">
+                        <div class="font-bold text-sky-300">${escapeHtml(s.rank)} ${escapeHtml(s.name)} <span class="text-slate-400 font-mono">(${escapeHtml(s.armyNo || s.id)})</span></div>
+                        <input name="sol_pin_${escapeHtml(s.id)}" value="${escapeHtml(s.pin || '')}" required class="w-full surface-input border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono text-emerald-300" />
+                      </div>
+                    `).join('')}
+                  </div>
                 </form>
               ` : ''}
 
@@ -2667,6 +2676,11 @@
         if (callBtn) { startAudioCall(callBtn.getAttribute('data-start-call')); return; }
         const filterBtn = target.closest('[data-call-filter]');
         if (filterBtn) { state.callDirectoryFilter = filterBtn.getAttribute('data-call-filter'); render(); return; }
+        if (target.closest('#clearCallLogsBtn')) {
+          if (!requireAdminDelete('কল লগ ডিলিট')) return;
+          mutateAndSync(() => { state.callLogs = []; }, 'কল লগ মুছে ফেলা হয়েছে', ['callLogs']);
+          return;
+        }
 
         const rollTypeBtn = target.closest('[data-roll-type]');
         if (rollTypeBtn) {
@@ -2725,10 +2739,7 @@
         }
 
         const waReportBtn = target.closest('[data-wa-report]');
-        if (waReportBtn) {
-          shareNightReportToWhatsapp(waReportBtn.getAttribute('data-wa-report'));
-          return;
-        }
+        if (waReportBtn) { shareNightReportToWhatsapp(waReportBtn.getAttribute('data-wa-report')); return; }
 
         if (target.closest('label[for]') || target.closest('input[type="file"]')) {
           isFilePickerOpen = true;
@@ -2783,7 +2794,7 @@
         if (editSoldierBtn) { state.editingSoldierId = editSoldierBtn.getAttribute('data-edit-soldier'); pendingEditSoldierPhotoData = null; render(); return; }
         if (target.closest('#cancelEditSoldier')) { state.editingSoldierId = null; pendingEditSoldierPhotoData = null; render(); return; }
         const delSoldierBtn = target.closest('[data-del-soldier]');
-        if (delSoldierBtn) { if (!requireAdminDelete('নামীয় তালিকা থেকে ডিলিট')) return; const id = delSoldierBtn.getAttribute('data-del-soldier'); mutateAndSync(() => { state.soldiers = state.soldiers.filter(s => s.id !== id); if (state.editingSoldierId === id) state.editingSoldierId = null; }, 'সৈনিক ডিলিট হয়েছে', ['soldiers']); return; }
+        if (delSoldierBtn) { if (!requireAdminDelete('নামীয় তালিকা থেকে ডিলিট')) return; const id = delSoldierBtn.getAttribute('data-del-soldier'); mutateAndSync(() => { state.soldiers = state.soldiers.filter(s => s.id !== id); state.dutyList = state.dutyList.filter(d => d.soldierId !== id); if (state.editingSoldierId === id) state.editingSoldierId = null; }, 'সৈনিক ডিলিট হয়েছে', ['soldiers', 'dutyList']); return; }
         const delRpDuty = target.closest('[data-del-rp-duty]');
         if (delRpDuty) { if (!requireAdminDelete('আরপি দায়িত্ব ও কর্তব্য ডিলিট')) return; const id = delRpDuty.getAttribute('data-del-rp-duty'); mutateAndSync(() => { state.rpDuties = state.rpDuties.filter(d => d.id !== id); }, 'দায়িত্ব ও কর্তব্য ডিলিট হয়েছে', ['rpDuties']); return; }
         const delDuty = target.closest('[data-del-duty]');
@@ -2916,7 +2927,15 @@
         }
         if (target.id === 'importJsonInput' && target.files?.[0]) {
           const reader = new FileReader();
-          reader.onload = () => { try { const parsed = JSON.parse(String(reader.result || '{}')); mutateAndSync(() => { state = Object.assign(createDefaultState(), state, parsed, { roomId: LOCKED_ROOM_ID }); pendingCommandAvatars = Object.assign({ 'অ্যাডমিন': '', 'আরপি টু আইসি': '', 'আরপি এনসিও': '' }, state.settings?.commandAvatars || {}); }, 'JSON ব্যাকআপ ইমপোর্ট হয়েছে'); } catch { showToast('অবৈধ JSON ফাইল', 'error'); } };
+          reader.onload = () => {
+            try {
+              const parsed = JSON.parse(String(reader.result || '{}'));
+              mutateAndSync(() => {
+                state = Object.assign(createDefaultState(), state, parsed, { roomId: LOCKED_ROOM_ID });
+                pendingCommandAvatars = Object.assign({ 'অ্যাডমিন': '', 'আরপি টু আইসি': '', 'আরপি এনসিও': '' }, state.settings?.commandAvatars || {});
+              }, 'JSON ব্যাকআপ ইমপোর্ট হয়েছে');
+            } catch { showToast('অবৈধ JSON ফাইল', 'error'); }
+          };
           reader.readAsText(target.files[0]);
         }
       });
@@ -2943,13 +2962,16 @@
             if (state.settings.passwords[role] !== pass) return showToast('পাসওয়ার্ড সঠিক নয়', 'error');
             state.session = { id: role, name: role, role };
           }
-          state.activeTab = 'home'; writeSessionStorage(state.session); writeActiveTabStorage('home'); saveLocalState(false); render(); showToast('সফলভাবে লগইন হয়েছে', 'success');
+          state.activeTab = 'home'; writeSessionStorage(state.session); writeActiveTabStorage('home'); saveLocalState(false);
+          if (currentFcmToken) saveFcmTokenToDatabase(currentFcmToken, state.session);
+          render(); showToast('সফলভাবে লগইন হয়েছে', 'success');
           return;
         }
         if (form.id === 'addRpDutyForm') { const fd = new FormData(form); const id = 'RPD-' + Date.now(); seenNotifKeys.add('rpd-' + id); mutateAndSync(() => { state.rpDuties.unshift({ id, title: String(fd.get('title') || ''), description: String(fd.get('description') || ''), photoData: pendingDutyPhotoData, updatedBy: state.session?.name || 'অ্যাডমিন', updatedAt: nowBn() }); pendingDutyPhotoData = ''; }, 'প্রোটোকল যুক্ত হয়েছে', ['rpDuties']); return; }
         if (form.id === 'adminAddSoldierForm') {
           const fd = new FormData(form); const armyNo = String(fd.get('armyNo') || '').trim(); const rank = String(fd.get('rank') || '').trim(); const name = String(fd.get('name') || '').trim(); const pin = String(fd.get('pin') || '1234').trim();
           if (!armyNo || !rank || !name || !pin) return showToast('সব তথ্য পূরণ করুন', 'error');
+          if (state.soldiers.some(s => s.id === armyNo || s.armyNo === armyNo)) return showToast('এই সেনা নাম্বারটি ইতোমধ্যে বিদ্যমান।', 'error');
           mutateAndSync(() => {
             state.soldiers.push({ id: armyNo, armyNo, rank, name, batch: String(fd.get('batch') || '').trim(), phone: String(fd.get('phone') || '').trim(), whatsapp: String(fd.get('whatsapp') || '').trim(), pin, role: 'আরপি', status: 'অফ ডিউটি', photoData: pendingNewSoldierPhotoData || '' });
             pendingNewSoldierPhotoData = '';
@@ -2964,7 +2986,11 @@
               state.settings.passwords[r] = String(fd.get('cmd_pw_' + r) || state.settings.passwords[r]);
               state.settings.commandAvatars[r] = pendingCommandAvatars[r] || '';
             });
-          }, 'পাসওয়ার্ড ও ছবি সেভ ও সিঙ্ক হয়েছে', ['settings']);
+            state.soldiers.forEach(s => {
+              const nextPin = fd.get('sol_pin_' + s.id);
+              if (nextPin !== null && String(nextPin).trim() !== '') s.pin = String(nextPin).trim();
+            });
+          }, 'পাসওয়ার্ড ও ছবি সেভ ও সিঙ্ক হয়েছে', ['settings', 'soldiers']);
           return;
         }
         const editSoldierId = form.getAttribute('data-edit-soldier-form');
@@ -3013,17 +3039,16 @@
           if (!summary) return showToast('প্রতিবেদন লিখুন', 'error');
           const id = 'NR-' + Date.now();
           seenNotifKeys.add('rep-' + id);
-          mutateAndSync(() => {
-            state.nightReports.unshift({ id, summary, reportedBy: state.session?.name || 'আরপি', createdAt: nowBn() });
-          }, 'প্রতিবেদন জমা হয়েছে', ['nightReports']);
-          form.reset();
-          return;
+          mutateAndSync(() => { state.nightReports.unshift({ id, summary, reportedBy: state.session?.name || 'আরপি', createdAt: nowBn() }); }, 'প্রতিবেদন জমা হয়েছে', ['nightReports']);
+          form.reset(); return;
         }
         if (form.id === 'sendMessageForm') {
           const fd = new FormData(form); const text = String(fd.get('text') || '').trim(); const photoData = pendingMessagePhotoData;
           if (!text && !photoData) return showToast('মেসেজ বা ছবি যুক্ত করুন', 'error');
           const msgId = 'M-' + Date.now(); seenNotifKeys.add('msg-' + msgId); pendingMessagePhotoData = '';
-          mutateAndSync(() => { state.messages.push({ id: msgId, sender: state.session?.name || 'অতিথি', role: state.session?.role || 'আরপি', text, photoData, createdAt: nowBn() }); }, 'মেসেজ পাঠানো হয়েছে', ['messages']);
+          mutateAndSync(() => {
+            state.messages = [...(state.messages || []).slice(-299), { id: msgId, sender: state.session?.name || 'অতিথি', role: state.session?.role || 'আরপি', text, photoData, createdAt: nowBn() }];
+          }, 'মেসেজ পাঠানো হয়েছে', ['messages']);
           form.reset(); return;
         }
         if (form.id === 'addRequestForm') {
@@ -3076,6 +3101,7 @@
             const localAdminSub = state.adminSubTab || readAdminSubStorage();
             state = Object.assign(createDefaultState(), data.payload, { roomId: LOCKED_ROOM_ID, session: localSession, activeTab: localTab, adminSubTab: localAdminSub });
             syncScheduleStatusesInState();
+            syncSessionWithSoldiers();
             pendingCommandAvatars = Object.assign({ 'অ্যাডমিন': '', 'আরপি টু আইসি': '', 'আরপি এনসিও': '' }, state.settings?.commandAvatars || {});
             const diff = scanIncomingFeedUpdates(prevSnapshot, state);
             if (state.activeTab === 'messages' && !isModalOrLoginActive() && diff.onlyNewMessages && appendNewMessagesOnly()) patchHeaderAndBadgesOnly();
@@ -3092,9 +3118,7 @@
       pollCalls();
       setInterval(() => {
         const changed = syncScheduleStatusesInState();
-        if (changed && !isUserTypingOrFocused() && !isModalOrLoginActive()) {
-          render();
-        }
+        if (changed && !isUserTypingOrFocused() && !isModalOrLoginActive()) render();
       }, 30000);
       setInterval(() => pullFromCloud(false), CLOUD_SYNC_INTERVAL_MS);
       setInterval(() => pollCalls(), CALL_POLL_INTERVAL_MS);
