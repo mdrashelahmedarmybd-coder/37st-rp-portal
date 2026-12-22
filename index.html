@@ -77,7 +77,7 @@
         color: #0f172a !important;
         padding-bottom: 0 !important;
       }
-      .no-print, #toastContainer, #lightboxModal, #leaveDetailsModal, #approveRequestModal, #callOverlay { display: none !important; }
+      .no-print, #toastContainer, #lightboxModal, #leaveDetailsModal, #approveRequestModal, #creatorModal, #callOverlay { display: none !important; }
       .print-only { display: block !important; }
       .glass-card {
         background: #ffffff !important;
@@ -137,9 +137,27 @@
       const FCM_TOKEN_KEY = 'rp_37_st_fcm_token_v1';
       const RINGTONE_PREF_KEY = 'rp_37_st_ringtone_pref_v1';
       const CUSTOM_RINGTONE_KEY = 'rp_37_st_custom_ringtone_v1';
+      const CREATOR_PHOTO_STORAGE_KEY = 'rp_37_st_creator_photo_v1';
       const CHANNEL_NAME = 'rp_37_st_battalion_sync_v4';
       const LOCKED_ROOM_ID = '37st-rp-main';
       const AUTO_LOGOUT_DELAY_MS = 5 * 60 * 1000;
+
+      const CREATOR_FOOTER_TEXT = 'Creator By LCPL MD RASHEL AHMED ( RP 2IC 37 ST BN )';
+      const CREATOR_PROFILE = {
+        number: '১৮১৫৫৯১',
+        rank: 'ল্যান্স কর্পোরাল ( সমস )',
+        name: 'মোঃ রাসেল আহমেদ',
+        appointment: 'আরপি টুআইসি',
+        unit: '৩৭ এসটি ব্যাটালিয়ন'
+      };
+
+      function getCreatorPhotoSrc() {
+        try {
+          const saved = localStorage.getItem(CREATOR_PHOTO_STORAGE_KEY) || '';
+          if (isSafeImageDataUrl(saved)) return saved;
+        } catch {}
+        return '';
+      }
 
       const ROLL_CALL_TYPES = ['সকালের ডাক', 'দুপুরের ডাক', 'সন্ধ্যার ডাক', 'রাতের ডাক'];
 
@@ -189,10 +207,10 @@
       };
 
       const ROLE_PERMISSIONS = {
-        'অ্যাডমিন': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests', 'admin'],
-        'আরপি টু আইসি': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests'],
-        'আরপি এনসিও': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests'],
-        'আরপি': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages']
+        'অ্যাডমিন': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests', 'account_settings', 'admin'],
+        'আরপি টু আইসি': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests', 'account_settings'],
+        'আরপি এনসিও': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests', 'account_settings'],
+        'আরপি': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'account_settings']
       };
 
       const TAB_LABELS = {
@@ -207,6 +225,7 @@
         messages: 'মেসেজ',
         attendance: 'হাজিরা',
         requests: 'রিকোয়েস্ট',
+        account_settings: 'সেটিংস',
         admin: 'অ্যাডমিন ও সিঙ্ক'
       };
 
@@ -465,7 +484,7 @@
 
       function isModalOrLoginActive() {
         if (!state.session) return true;
-        if (leaveModalSoldierId || approveRequestModalId || activeCall) return true;
+        if (leaveModalSoldierId || approveRequestModalId || creatorModalOpen || activeCall) return true;
         const lightbox = document.getElementById('lightboxModal');
         return Boolean(lightbox && !lightbox.classList.contains('hidden'));
       }
@@ -1591,6 +1610,7 @@
       let lightboxFilename = 'rp-photo.jpg';
       let leaveModalSoldierId = null;
       let approveRequestModalId = null;
+      let creatorModalOpen = false;
       let isFilePickerOpen = false;
       let isUnloadingPage = false;
       let autoLogoutTimer = null;
@@ -1977,7 +1997,7 @@
         endCall(true);
         if (!state.session) return;
         state.session = null; state.activeTab = 'home'; state.editingSoldierId = null; pendingEditSoldierPhotoData = null;
-        leaveModalSoldierId = null; approveRequestModalId = null;
+        leaveModalSoldierId = null; approveRequestModalId = null; creatorModalOpen = false;
         writeSessionStorage(null); writeActiveTabStorage('home'); saveLocalState(false); render();
         showToast(reason, 'info');
       }
@@ -2221,6 +2241,48 @@
         `;
       }
 
+      function renderAccountSettingsTab() {
+        const sess = state.session;
+        const isCmdRole = ['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].includes(sess?.role);
+        const soldier = !isCmdRole
+          ? (state.soldiers || []).find(s => s.id === sess?.id || s.armyNo === sess?.id)
+          : null;
+        const currentAvatar = getUserAvatar(sess?.id);
+
+        return `
+          <div class="glass-card p-5 max-w-xl mx-auto space-y-4">
+            <div class="flex items-center gap-3 border-b border-slate-800 pb-3">
+              ${currentAvatar ? `<img src="${escapeHtml(currentAvatar)}" alt="${escapeHtml(sess?.name || '')}" class="zoomable-img w-12 h-12 rounded-xl object-cover border border-emerald-500/40" />` : '<div class="w-12 h-12 rounded-xl bg-slate-800 flex items-center justify-center text-xl">⚙️</div>'}
+              <div>
+                <h2 class="text-base font-bold text-white">আইডি সেটিংস — পাসওয়ার্ড পরিবর্তন</h2>
+                <p class="text-xs text-slate-400">${escapeHtml(sess?.name || '')} (${escapeHtml(sess?.role || '')}) • আইডি: <span class="font-mono text-sky-300">${escapeHtml(soldier?.armyNo || sess?.id || '')}</span></p>
+              </div>
+            </div>
+
+            <form id="selfPasswordChangeForm" class="space-y-3">
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">বর্তমান পাসওয়ার্ড / পিন</label>
+                <input name="currentPass" type="password" required placeholder="বর্তমান পাসওয়ার্ড বা পিন লিখুন" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+              </div>
+              <div class="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs text-slate-400 mb-1">নতুন পাসওয়ার্ড / পিন</label>
+                  <input name="newPass" type="password" required minlength="4" placeholder="নতুন পাসওয়ার্ড বা পিন" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                </div>
+                <div>
+                  <label class="block text-xs text-slate-400 mb-1">নতুন পাসওয়ার্ড নিশ্চিত করুন</label>
+                  <input name="confirmPass" type="password" required minlength="4" placeholder="আবার লিখুন" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <span class="text-xs text-slate-400">পরিবর্তন করলে ক্লাউডেও সিঙ্ক হবে।</span>
+                <button type="submit" class="accent-btn px-5 py-2 rounded-xl text-xs font-semibold">পাসওয়ার্ড আপডেট করুন</button>
+              </div>
+            </form>
+          </div>
+        `;
+      }
+
       function renderTabContent() {
         if (!state.session) return renderLoginCard();
 
@@ -2228,6 +2290,8 @@
         const role = state.session.role;
         const isCmd = role === 'অ্যাডমিন' || role === 'আরপি টু আইসি' || role === 'আরপি এনসিও';
         const isAdmin = isAdminUser();
+
+        if (tab === 'account_settings') return renderAccountSettingsTab();
 
         if (tab === 'home') {
           const pendingReqList = state.requests.filter(r => formatRequestStatusLabel(r.status) === 'Pending');
@@ -2263,7 +2327,8 @@
                     <div class="text-base font-bold text-white">${escapeHtml(state.session.name)} <span class="text-xs font-normal text-slate-400">(${escapeHtml(state.session.role)})</span></div>
                   </div>
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <button type="button" data-tab="account_settings" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-200 border border-sky-500/30 text-xs font-semibold">⚙️ সেটিংস</button>
                   <button type="button" data-tab="roll_call" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold">📋 ডাক</button>
                   <button type="button" data-tab="calls" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">📞 কল করুন</button>
                   <button type="button" id="logoutBtn" class="bg-rose-600/85 hover:bg-rose-600 text-white px-4 py-2 rounded-xl text-xs font-semibold">লগআউট</button>
@@ -2585,6 +2650,49 @@
         return '<div class="glass-card p-6 text-center text-slate-400">এই ট্যাবে প্রবেশের অনুমতি নেই।</div>';
       }
 
+      function renderCreatorModal() {
+        if (!creatorModalOpen) return '';
+        const creatorPhoto = getCreatorPhotoSrc();
+        return `
+          <div id="creatorModal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 no-print" role="dialog" aria-modal="true">
+            <div class="glass-card w-full max-w-md p-5 space-y-4 border border-sky-500/40">
+              <div class="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
+                <div>
+                  <h3 class="text-base font-bold text-sky-300">ক্রিয়েটর প্রোফাইল</h3>
+                  <p class="text-xs text-slate-400">${escapeHtml(CREATOR_FOOTER_TEXT)}</p>
+                </div>
+                <button type="button" id="closeCreatorModalBtn" class="text-slate-400 hover:text-white text-sm px-2 py-1 rounded-lg bg-slate-800">✕</button>
+              </div>
+
+              <div class="p-4 rounded-xl bg-slate-900/85 border border-slate-800 space-y-1.5 text-sm text-slate-100">
+                <div><span class="text-slate-400">নং</span> <strong class="text-white">${escapeHtml(CREATOR_PROFILE.number)}</strong></div>
+                <div><span class="text-slate-400">পদবীঃ</span> <strong class="text-emerald-300">${escapeHtml(CREATOR_PROFILE.rank)}</strong></div>
+                <div><span class="text-slate-400">নামঃ</span> <strong class="text-white">${escapeHtml(CREATOR_PROFILE.name)}</strong></div>
+                <div><span class="text-slate-400">নিযুক্তিঃ</span> <strong class="text-sky-300">${escapeHtml(CREATOR_PROFILE.appointment)}</strong></div>
+                <div><span class="text-slate-400">ইউনিটঃ</span> <strong class="text-amber-300">${escapeHtml(CREATOR_PROFILE.unit)}</strong></div>
+              </div>
+
+              <div class="space-y-2">
+                ${creatorPhoto
+                  ? `<img src="${escapeHtml(creatorPhoto)}" alt="${escapeHtml(CREATOR_PROFILE.name)}" data-download-name="creator-rashel-ahmed" class="zoomable-img w-full max-h-72 object-cover rounded-xl border border-emerald-500/40" />`
+                  : `<div class="p-6 rounded-xl bg-slate-900/80 border border-dashed border-slate-700 text-center space-y-2">
+                      <div class="text-3xl">🎖️</div>
+                      <div class="text-xs text-slate-300">ক্রিয়েটরের ছবি (7687.png) যুক্ত করুন</div>
+                    </div>`
+                }
+                <div class="flex items-center justify-between gap-2 pt-1">
+                  <label class="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold cursor-pointer">
+                    📷 ছবি যুক্ত/পরিবর্তন করুন
+                    <input id="creatorPhotoInput" type="file" accept="image/*" class="hidden" />
+                  </label>
+                  <button type="button" id="closeCreatorModalFooterBtn" class="bg-slate-700 hover:bg-slate-600 text-white px-4 py-1.5 rounded-lg text-xs font-semibold">বন্ধ করুন</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
       function render() {
         applyTheme();
         ensureValidTab();
@@ -2606,6 +2714,7 @@
               </div>
               <div class="flex flex-wrap items-center gap-2 text-xs">
                 <span class="px-2.5 py-1 rounded-full border ${cloudOnline ? 'border-emerald-500/40 text-emerald-300 bg-emerald-950/50' : 'border-amber-500/40 text-amber-300 bg-amber-950/50'}">${cloudOnline ? 'ক্লাউড অনলাইন' : 'লোকাল মোড'}</span>
+                <button type="button" id="openCreatorBtn" class="px-3 py-1.5 rounded-xl border border-amber-500/40 bg-amber-950/50 hover:bg-amber-900/70 text-amber-200 font-semibold">🎖️ ক্রিয়েটর</button>
                 ${state.session ? `<button type="button" id="topNotifBarBtn" class="px-3 py-1.5 rounded-xl border font-semibold transition ${totalUnread > 0 ? 'border-rose-400/70 bg-rose-600 text-white shadow-lg animate-pulse' : 'border-sky-500/40 bg-slate-900/90 hover:bg-slate-800 text-sky-200'}">🔔 নোটিফিকেশন (${totalUnread})</button>` : ''}
                 <button type="button" id="soundToggleBtn" class="px-3 py-1.5 rounded-xl border ${soundEnabled ? 'border-sky-500/50 bg-sky-950/60 text-sky-200' : 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300'}">${getSoundBadgeLabel()}</button>
                 <button type="button" id="notifToggleBtn" class="px-3 py-1.5 rounded-xl border ${('Notification' in window && Notification.permission === 'granted' && notifEnabled) ? 'border-emerald-500/50 bg-emerald-950/60 text-emerald-200' : 'border-sky-500/40 bg-slate-800 hover:bg-slate-700 text-sky-200'}">${getNotifBadgeLabel()}</button>
@@ -2618,9 +2727,11 @@
             }).join('')}</nav>` : ''}
           </header>
           <main class="max-w-7xl w-full mx-auto px-4 py-5 flex-1">${renderTabContent()}</main>
-          <footer class="max-w-7xl w-full mx-auto px-4 py-3 text-center text-xs text-slate-400 border-t border-slate-800/80 no-print">
-            Creator By MD RASHEL AHMED
+          <footer class="max-w-7xl w-full mx-auto px-4 py-3 text-center text-xs text-slate-400 border-t border-slate-800/80 no-print flex flex-wrap items-center justify-center gap-2">
+            <span>${escapeHtml(CREATOR_FOOTER_TEXT)}</span>
+            <button type="button" id="footerCreatorBtn" class="text-sky-300 hover:text-sky-200 underline font-semibold">ক্রিয়েটর</button>
           </footer>
+          ${renderCreatorModal()}
           ${approveRequestModalId ? (() => {
             const req = state.requests.find(x => x.id === approveRequestModalId);
             if (!req) return '';
@@ -2672,6 +2783,17 @@
 
       document.addEventListener('click', (e) => {
         const target = e.target;
+        if (target.closest('#openCreatorBtn') || target.closest('#footerCreatorBtn')) {
+          creatorModalOpen = true;
+          render();
+          return;
+        }
+        if (target.closest('#closeCreatorModalBtn') || target.closest('#closeCreatorModalFooterBtn') || target.id === 'creatorModal') {
+          creatorModalOpen = false;
+          render();
+          return;
+        }
+
         const callBtn = target.closest('[data-start-call]');
         if (callBtn) { startAudioCall(callBtn.getAttribute('data-start-call')); return; }
         const filterBtn = target.closest('[data-call-filter]');
@@ -2859,6 +2981,17 @@
       document.addEventListener('change', async (e) => {
         const target = e.target;
         if (target.type === 'file') isFilePickerOpen = false;
+        if (target.id === 'creatorPhotoInput' && target.files?.[0]) {
+          try {
+            const photoData = await processAvatarFile(target.files[0], 1024, 0.84);
+            localStorage.setItem(CREATOR_PHOTO_STORAGE_KEY, photoData);
+            render();
+            showToast('ক্রিয়েটরের ছবি সেভ হয়েছে', 'success');
+          } catch (err) {
+            showToast(err?.message === 'FILE_TOO_LARGE' ? 'ছবির সাইজ ৫ MB-এর বেশি হতে পারবে না!' : 'ছবি লোড করা যায়নি', 'error');
+          }
+          return;
+        }
         if (target.id === 'dutyTypeSelect') {
           const nextType = DUTY_TYPE_SHIFT_MAP[target.value] ? target.value : 'আরপি';
           state.selectedDutyType = nextType;
@@ -2952,6 +3085,33 @@
 
       document.addEventListener('submit', (e) => {
         const form = e.target; e.preventDefault();
+        if (form.id === 'selfPasswordChangeForm') {
+          const fd = new FormData(form);
+          const currentPass = String(fd.get('currentPass') || '');
+          const newPass = String(fd.get('newPass') || '').trim();
+          const confirmPass = String(fd.get('confirmPass') || '').trim();
+          if (newPass.length < 4) return showToast('নতুন পাসওয়ার্ড কমপক্ষে ৪ অক্ষরের হতে হবে।', 'error');
+          if (newPass !== confirmPass) return showToast('নতুন পাসওয়ার্ড দুটি মেলেনি।', 'error');
+
+          const sess = state.session;
+          if (!sess) return showToast('আগে লগইন করুন।', 'error');
+
+          if (['অ্যাডমিন', 'আরপি টু আইসি', 'আরপি এনসিও'].includes(sess.role)) {
+            const existingPw = state.settings.passwords[sess.role] || '';
+            if (currentPass !== existingPw) return showToast('বর্তমান পাসওয়ার্ড সঠিক নয়।', 'error');
+            mutateAndSync(() => {
+              state.settings.passwords[sess.role] = newPass;
+            }, 'আপনার পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে', ['settings']);
+          } else {
+            const soldier = state.soldiers.find(s => s.id === sess.id || s.armyNo === sess.id);
+            if (!soldier || soldier.pin !== currentPass) return showToast('বর্তমান পিন সঠিক নয়।', 'error');
+            mutateAndSync(() => {
+              soldier.pin = newPass;
+            }, 'আপনার পিন সফলভাবে পরিবর্তন হয়েছে', ['soldiers']);
+          }
+          form.reset();
+          return;
+        }
         if (form.id === 'unifiedLoginForm') {
           const role = document.getElementById('loginRoleSelect')?.value; const pass = document.getElementById('loginPassInput')?.value || '';
           if (role === 'আরপি') {
