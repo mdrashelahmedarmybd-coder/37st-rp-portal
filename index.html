@@ -207,10 +207,10 @@
       };
 
       const ROLE_PERMISSIONS = {
-        'অ্যাডমিন': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests', 'account_settings', 'admin'],
-        'আরপি টু আইসি': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests', 'account_settings'],
-        'আরপি এনসিও': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests', 'account_settings'],
-        'আরপি': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests', 'account_settings']
+        'অ্যাডমিন': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'leave_list', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests', 'account_settings', 'admin'],
+        'আরপি টু আইসি': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'leave_list', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests', 'account_settings'],
+        'আরপি এনসিও': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'leave_list', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests', 'account_settings'],
+        'আরপি': ['home', 'calls', 'roll_call', 'rp_duties', 'soldiers', 'leave_list', 'duties', 'orders', 'reports', 'messages', 'attendance', 'requests', 'account_settings']
       };
 
       const TAB_LABELS = {
@@ -219,6 +219,7 @@
         roll_call: 'ডাক',
         rp_duties: 'আরপি দায়িত্ব কর্তব্য',
         soldiers: 'নামীয় তালিকা',
+        leave_list: 'ছুটিতে থাকা তালিকা',
         duties: 'ডিউটি লিস্ট',
         orders: 'আজকের আদেশ',
         reports: 'রাত্রিকালীন প্রতিবেদন',
@@ -234,13 +235,14 @@
         roll_call: { icon: '📋', desc: 'সকাল, দুপুর, সন্ধ্যা ও রাতের ডাক' },
         rp_duties: { icon: '🛡️', desc: 'দায়িত্ব, নিয়ম ও প্রোটোকল' },
         soldiers: { icon: '🪖', desc: 'সকল সৈনিকের নামীয় তালিকা' },
+        leave_list: { icon: '🏖️', desc: 'ছুটিতে থাকা ব্যক্তিবর্গের নামীয় তালিকা' },
         duties: { icon: '🕒', desc: 'ডিউটি লিস্ট ও শিফট বরাদ্দ' },
         orders: { icon: '📜', desc: 'আজকের আদেশ ও ব্রিফিং' },
         reports: { icon: '🌙', desc: 'রাত্রিকালীন প্রতিবেদন' },
         messages: { icon: '💬', desc: 'মেসেজ ও ছবি আদান-প্রদান' },
         attendance: { icon: '✅', desc: 'দৈনিক হাজিরা ও ছুটির স্টেট' },
         requests: { icon: '📨', desc: 'ছুটি/পাস রিকোয়েস্ট ও অনুমোদন' },
-        account_settings: { icon: '⚙️', desc: 'নিজের পাসওয়ার্ড/পিন পরিবর্তন' },
+        account_settings: { icon: '⚙️', desc: 'নাম, সেনা নং, পদবি ও পাসওয়ার্ড' },
         admin: { icon: '🧰', desc: 'অ্যাডমিন প্যানেল, আইডি ও সিঙ্ক' }
       };
 
@@ -409,6 +411,11 @@
               'আরপি টু আইসি': '2ic37',
               'আরপি এনসিও': 'nco37'
             },
+            commandProfiles: {
+              'অ্যাডমিন': { armyNo: 'CMD-ADMIN', rank: 'কমান্ড', name: 'অ্যাডমিন' },
+              'আরপি টু আইসি': { armyNo: '১৮১৫৫৯১', rank: 'ল্যান্স কর্পোরাল ( সমস )', name: 'মোঃ রাসেল আহমেদ' },
+              'আরপি এনসিও': { armyNo: 'CMD-NCO', rank: 'এনসিও', name: 'আরপি এনসিও' }
+            },
             commandAvatars: {
               'অ্যাডমিন': '',
               'আরপি টু আইসি': '',
@@ -423,6 +430,7 @@
           rollCallDate: todayIso(),
           rollCallType: 'সকালের ডাক',
           soldierSearch: '',
+          leaveSearch: '',
           callSearch: '',
           callDirectoryFilter: 'ALL',
           editingSoldierId: null,
@@ -758,7 +766,17 @@
           group: 'soldier'
         }));
         const ids = new Set(soldiers.map(u => u.id));
-        return [...COMMAND_ROLES.filter(c => !ids.has(c.id)), ...soldiers];
+        const cmdProfiles = state.settings?.commandProfiles || {};
+        const cmds = COMMAND_ROLES.filter(c => !ids.has(c.id)).map(c => {
+          const prof = cmdProfiles[c.id] || {};
+          return {
+            ...c,
+            armyNo: prof.armyNo || c.id,
+            rank: prof.rank || c.rank,
+            name: prof.name || c.name
+          };
+        });
+        return [...cmds, ...soldiers];
       }
 
       function getUserLabel(userId) {
@@ -1407,6 +1425,26 @@
         return `${s.leaveFrom} থেকে ${s.leaveTo} পর্যন্ত (${days} দিন)`;
       }
 
+      function getLeavePersonsList(dateKey = todayIso()) {
+        return (state.soldiers || []).filter(s => {
+          const eff = computeEffectiveSoldierStatus(s, dateKey);
+          const lv = getSoldierLeaveState(s, dateKey);
+          return eff === 'ছুটিতে' || lv.mode === 'on_leave';
+        });
+      }
+
+      function buildLeaveListWhatsappSheet(list) {
+        const rows = list.map((s, idx) => {
+          const days = s.leaveDays || calcLeaveDays(s.leaveFrom, s.leaveTo) || 1;
+          return `${idx + 1}. সেনা নং: ${s.armyNo || s.id || '-'} | পদবি: ${s.rank || '-'} | নাম: ${s.name || '-'} | ${s.leaveFrom || '-'} থেকে ${s.leaveTo || '-'} পর্যন্ত (${days} দিন)`;
+        });
+        return [
+          `*${state.settings.portalTitle} — ছুটিতে থাকা ব্যক্তিবর্গের নামীয় তালিকা*`,
+          `মোট ছুটিতে: ${list.length} জন`,
+          ...(rows.length ? rows : ['বর্তমানে কেউ ছুটিতে নেই।'])
+        ].join('\n');
+      }
+
       function formatRequestStatusLabel(status) {
         if (status === 'Approved' || status === 'অনুমোদিত') return 'অনুমোদিত';
         if (status === 'Rejected' || status === 'বাতিল') return 'বাতিল';
@@ -1579,6 +1617,7 @@
             selectedDutyType: DUTY_TYPE_SHIFT_MAP[parsed.selectedDutyType] ? parsed.selectedDutyType : 'আরপি',
             settings: Object.assign(def.settings, parsed.settings || {}, {
               passwords: Object.assign(def.settings.passwords, parsed.settings?.passwords || {}),
+              commandProfiles: Object.assign(def.settings.commandProfiles, parsed.settings?.commandProfiles || {}),
               commandAvatars: Object.assign(def.settings.commandAvatars, parsed.settings?.commandAvatars || {})
             })
           });
@@ -2049,7 +2088,7 @@
       }
 
       function sharedPayload(s) {
-        const { session, activeTab, adminSubTab, soldierSearch, callSearch, callDirectoryFilter, rollCallDate, rollCallType, editingSoldierId, homeDetailCard, selectedDutyType, ...shared } = s;
+        const { session, activeTab, adminSubTab, soldierSearch, leaveSearch, callSearch, callDirectoryFilter, rollCallDate, rollCallType, editingSoldierId, homeDetailCard, selectedDutyType, ...shared } = s;
         shared.roomId = LOCKED_ROOM_ID;
         return shared;
       }
@@ -2102,6 +2141,7 @@
               const localTheme = state.theme;
               const localCallFilter = state.callDirectoryFilter;
               const localCallSearch = state.callSearch;
+              const localLeaveSearch = state.leaveSearch;
               const localRollDate = state.rollCallDate;
               const localRollType = state.rollCallType;
               const localDutyType = state.selectedDutyType;
@@ -2110,11 +2150,13 @@
                 roomId: LOCKED_ROOM_ID, session: localSession, activeTab: localTab,
                 adminSubTab: localAdminSub, theme: remote.theme || localTheme,
                 callDirectoryFilter: localCallFilter, callSearch: localCallSearch,
+                leaveSearch: localLeaveSearch,
                 rollCallDate: localRollDate, rollCallType: localRollType,
                 selectedDutyType: localDutyType, editingSoldierId: null,
                 updatedAt: remoteUpdated,
                 settings: Object.assign(createDefaultState().settings, remote.settings || {}, {
                   passwords: Object.assign(createDefaultState().settings.passwords, remote.settings?.passwords || {}),
+                  commandProfiles: Object.assign(createDefaultState().settings.commandProfiles, remote.settings?.commandProfiles || {}),
                   commandAvatars: Object.assign(createDefaultState().settings.commandAvatars, remote.settings?.commandAvatars || {})
                 })
               });
@@ -2261,36 +2303,57 @@
         const soldier = !isCmdRole
           ? (state.soldiers || []).find(s => s.id === sess?.id || s.armyNo === sess?.id)
           : null;
+        const cmdProf = isCmdRole
+          ? (state.settings?.commandProfiles?.[sess.role] || { armyNo: sess.id, rank: sess.role, name: sess.name })
+          : null;
         const currentAvatar = getUserAvatar(sess?.id);
+
+        const curArmyNo = isCmdRole ? (cmdProf?.armyNo || '') : (soldier?.armyNo || '');
+        const curRank = isCmdRole ? (cmdProf?.rank || '') : (soldier?.rank || '');
+        const curName = isCmdRole ? (cmdProf?.name || '') : (soldier?.name || '');
 
         return `
           <div class="glass-card p-5 max-w-xl mx-auto space-y-4">
             <div class="flex items-center gap-3 border-b border-slate-800 pb-3">
               ${currentAvatar ? `<img src="${escapeHtml(currentAvatar)}" alt="${escapeHtml(sess?.name || '')}" class="zoomable-img w-12 h-12 rounded-xl object-cover border border-emerald-500/40" />` : '<div class="w-12 h-12 rounded-xl bg-slate-800 flex items-center justify-center text-xl">⚙️</div>'}
               <div>
-                <h2 class="text-base font-bold text-white">আইডি সেটিংস — পাসওয়ার্ড পরিবর্তন</h2>
-                <p class="text-xs text-slate-400">${escapeHtml(sess?.name || '')} (${escapeHtml(sess?.role || '')}) • আইডি: <span class="font-mono text-sky-300">${escapeHtml(soldier?.armyNo || sess?.id || '')}</span></p>
+                <h2 class="text-base font-bold text-white">আইডি সেটিংস — প্রোফাইল ও পাসওয়ার্ড পরিবর্তন</h2>
+                <p class="text-xs text-slate-400">${escapeHtml(sess?.name || '')} (${escapeHtml(sess?.role || '')}) • সেনা নং: <span class="font-mono text-sky-300">${escapeHtml(curArmyNo || sess?.id || '-')}</span></p>
               </div>
             </div>
 
             <form id="selfPasswordChangeForm" class="space-y-3">
+              <div class="grid sm:grid-cols-3 gap-3">
+                <div>
+                  <label class="block text-xs text-slate-400 mb-1">সেনা নং</label>
+                  <input name="armyNo" value="${escapeHtml(curArmyNo)}" required placeholder="সেনা নং" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white font-mono" />
+                </div>
+                <div>
+                  <label class="block text-xs text-slate-400 mb-1">পদবি</label>
+                  <input name="rank" value="${escapeHtml(curRank)}" required placeholder="পদবি" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                </div>
+                <div>
+                  <label class="block text-xs text-slate-400 mb-1">নাম</label>
+                  <input name="name" value="${escapeHtml(curName)}" required placeholder="নাম" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                </div>
+              </div>
               <div>
                 <label class="block text-xs text-slate-400 mb-1">বর্তমান পাসওয়ার্ড / পিন</label>
                 <input name="currentPass" type="password" required placeholder="বর্তমান পাসওয়ার্ড বা পিন লিখুন" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
               </div>
               <div class="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="block text-xs text-slate-400 mb-1">নতুন পাসওয়ার্ড / পিন</label>
-                  <input name="newPass" type="password" required minlength="4" placeholder="নতুন পাসওয়ার্ড বা পিন" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                  <label class="block text-xs text-slate-400 mb-1">নতুন পাসওয়ার্ড / পিন (ঐচ্ছিক)</label>
+                  <input name="newPass" type="password" minlength="4" placeholder="পরিবর্তন না করলে ফাঁকা রাখুন" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
                 </div>
                 <div>
                   <label class="block text-xs text-slate-400 mb-1">নতুন পাসওয়ার্ড নিশ্চিত করুন</label>
-                  <input name="confirmPass" type="password" required minlength="4" placeholder="আবার লিখুন" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+                  <input name="confirmPass" type="password" minlength="4" placeholder="আবার লিখুন" class="w-full surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
                 </div>
               </div>
               <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
                 <span class="text-xs text-slate-400">পরিবর্তন করলে ক্লাউডেও সিঙ্ক হবে।</span>
-                <button type="submit" class="accent-btn px-5 py-2 rounded-xl text-xs font-semibold">পাসওয়ার্ড আপডেট করুন</button>
+                <button type="submit" class="accent-btn px-5 py-2 rounded-xl text-xs font-semibold">তথ্য ও পাসওয়ার্ড আপডেট করুন</button>
               </div>
             </form>
           </div>
@@ -2322,6 +2385,7 @@
           const pendingReq = pendingReqList.length;
           const today = todayIso();
           const onDutyCount = state.soldiers.filter(s => computeEffectiveSoldierStatus(s, today) === 'অন ডিউটি').length;
+          const onLeaveCount = getLeavePersonsList(today).length;
           const myPhoto = getUserAvatar(state.session.id);
 
           const renderHomeDetailPanel = () => {
@@ -2358,12 +2422,13 @@
                 <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                   ${allowedTabs.map(t => {
                     const meta = TAB_META[t] || { icon: '📁', desc: '' };
-                    const badge = unreadCounts[t] || 0;
+                    const badge = t === 'leave_list' ? onLeaveCount : (unreadCounts[t] || 0);
+                    const badgeClass = t === 'leave_list' ? 'bg-amber-600 text-white' : 'bg-rose-600 text-white';
                     return `
                       <button type="button" data-home-module="${t}" class="p-3.5 rounded-xl bg-slate-900/80 hover:bg-slate-800/90 border border-slate-800 hover:border-sky-500/50 text-left transition flex flex-col justify-between gap-2 relative">
                         <div class="flex items-center justify-between gap-2">
                           <span class="text-xl">${meta.icon}</span>
-                          <span data-module-badge class="${badge > 0 ? '' : 'hidden'} px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-600 text-white">${badge}</span>
+                          <span data-module-badge class="${badge > 0 ? '' : 'hidden'} px-2 py-0.5 rounded-full text-[11px] font-bold ${badgeClass}">${badge}</span>
                         </div>
                         <div>
                           <div class="text-sm font-bold text-white">${escapeHtml(TAB_LABELS[t])}</div>
@@ -2377,11 +2442,76 @@
 
               <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <button type="button" data-home-module="soldiers" class="glass-card p-4 text-left hover:border-sky-400/50 transition"><div class="text-xs text-slate-400">মোট সৈনিক</div><div class="text-2xl font-bold text-white mt-1">${state.soldiers.length}</div><div class="text-[11px] text-emerald-400 mt-1">অন ডিউটি: ${onDutyCount}</div></button>
+                <button type="button" data-home-module="leave_list" class="glass-card p-4 text-left hover:border-amber-400/50 transition"><div class="text-xs text-slate-400">ছুটিতে আছেন</div><div class="text-2xl font-bold text-amber-400 mt-1">${onLeaveCount}</div><div class="text-[11px] text-amber-300 mt-1">নামীয় তালিকা দেখুন</div></button>
                 <button type="button" data-home-card="duties" class="glass-card p-4 text-left hover:border-sky-400/50 transition"><div class="text-xs text-slate-400">বরাদ্দকৃত ডিউটি</div><div class="text-2xl font-bold text-sky-400 mt-1">${state.dutyList.length}</div><div class="text-[11px] text-slate-400 mt-1">পোস্ট সক্রিয়</div></button>
-                <button type="button" data-home-module="orders" class="glass-card p-4 text-left hover:border-sky-400/50 transition"><div class="text-xs text-slate-400">আজকের আদেশ</div><div class="text-2xl font-bold text-amber-400 mt-1">${state.todaysOrders.length}</div><div class="text-[11px] text-slate-400 mt-1">বিস্তারিত দেখুন</div></button>
                 <button type="button" data-home-card="requests" class="glass-card p-4 text-left hover:border-sky-400/50 transition"><div class="text-xs text-slate-400">পেন্ডিং রিকোয়েস্ট</div><div class="text-2xl font-bold text-rose-400 mt-1">${pendingReq}</div><div class="text-[11px] text-slate-400 mt-1">অনুমোদনের অপেক্ষায়</div></button>
               </div>
               ${renderHomeDetailPanel()}
+            </div>
+          `;
+        }
+
+        if (tab === 'leave_list') {
+          const today = todayIso();
+          const q = (state.leaveSearch || '').trim().toLowerCase();
+          const onLeavePersons = getLeavePersonsList(today).filter(s => {
+            if (!q) return true;
+            return [s.id, s.armyNo, s.rank, s.name, s.batch, s.phone, s.leaveFrom, s.leaveTo]
+              .some(v => String(v || '').toLowerCase().includes(q));
+          });
+
+          return backToHomeBar + `
+            <div class="space-y-4">
+              <div class="glass-card p-4 flex flex-wrap items-center justify-between gap-3 no-print">
+                <div class="flex-1 min-w-[220px] flex flex-wrap items-center gap-2">
+                  <input id="leaveSearchInput" value="${escapeHtml(state.leaveSearch || '')}" placeholder="নাম, সেনা নং, পদবি বা তারিখ দিয়ে খুঁজুন..." class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white flex-1 min-w-[200px]" />
+                  <span class="px-3 py-2 rounded-xl bg-amber-950/60 border border-amber-500/40 text-amber-200 text-xs font-bold">মোট ছুটিতে: ${onLeavePersons.length} জন</span>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" id="copyLeaveWhatsappBtn" class="bg-emerald-700 hover:bg-emerald-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold">WhatsApp শিট কপি</button>
+                  <button type="button" data-print-title="ছুটিতে থাকা ব্যক্তিবর্গের নামীয় তালিকা" class="print-btn bg-slate-700 hover:bg-slate-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold">প্রিন্ট</button>
+                </div>
+              </div>
+
+              <div class="glass-card p-4 space-y-2">
+                <h2 class="text-sm font-bold text-amber-300 mb-2">ছুটিতে থাকা ব্যক্তিবর্গের নামীয় তালিকা (${today})</h2>
+                <div class="overflow-x-auto scroll-thin">
+                  <table class="w-full text-left text-xs sm:text-sm border-collapse">
+                    <thead>
+                      <tr class="border-b border-slate-700 text-slate-400">
+                        <th class="py-2 px-2">ক্রঃ</th>
+                        <th class="py-2 px-2">ছবি</th>
+                        <th class="py-2 px-2">সেনা নং</th>
+                        <th class="py-2 px-2">পদবি</th>
+                        <th class="py-2 px-2">নাম</th>
+                        <th class="py-2 px-2">কত তারিখ থেকে</th>
+                        <th class="py-2 px-2">কত তারিখ পর্যন্ত</th>
+                        <th class="py-2 px-2">ছুটির মেয়াদ</th>
+                        ${isCmd ? '<th class="py-2 px-2 no-print">অ্যাকশন</th>' : ''}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${onLeavePersons.length ? onLeavePersons.map((s, idx) => {
+                        const p = sanitizeImgSrc(s.photoData);
+                        const days = s.leaveDays || calcLeaveDays(s.leaveFrom, s.leaveTo) || 1;
+                        return `
+                          <tr class="border-b border-slate-800/80">
+                            <td class="py-2.5 px-2 text-slate-400">${idx + 1}</td>
+                            <td class="py-2 px-2">${p ? `<img src="${escapeHtml(p)}" class="zoomable-img w-9 h-9 rounded-lg object-cover border border-slate-700" />` : '<span class="text-slate-500">-</span>'}</td>
+                            <td class="py-2.5 px-2 font-mono">${escapeHtml(s.armyNo || s.id)}</td>
+                            <td class="py-2.5 px-2">${escapeHtml(s.rank)}</td>
+                            <td class="py-2.5 px-2 font-semibold text-white">${escapeHtml(s.name)}</td>
+                            <td class="py-2.5 px-2 text-amber-200">${escapeHtml(s.leaveFrom || '-')}</td>
+                            <td class="py-2.5 px-2 text-amber-200">${escapeHtml(s.leaveTo || '-')}</td>
+                            <td class="py-2.5 px-2"><span class="px-2.5 py-1 rounded-lg bg-amber-950/70 border border-amber-500/40 text-amber-200 text-xs font-bold">${days} দিন</span></td>
+                            ${isCmd ? `<td class="py-2.5 px-2 no-print"><button type="button" data-open-leave-modal="${escapeHtml(s.id)}" class="px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold">তারিখ পরিবর্তন</button></td>` : ''}
+                          </tr>
+                        `;
+                      }).join('') : `<tr><td colspan="${isCmd ? 9 : 8}" class="py-6 text-center text-slate-400">বর্তমানে কেউ ছুটিতে নেই।</td></tr>`}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
           `;
         }
@@ -2460,6 +2590,7 @@
               <div class="glass-card p-4 flex flex-wrap items-center justify-between gap-3 no-print">
                 <input id="soldierSearchInput" value="${escapeHtml(state.soldierSearch)}" placeholder="নাম, সেনা নং, পদবি, ব্যাচ বা মোবাইল দিয়ে খুঁজুন..." class="surface-input border border-slate-700 rounded-xl px-3 py-2 text-sm text-white flex-1 min-w-[220px]" />
                 <div class="flex flex-wrap gap-2">
+                  <button type="button" data-tab="leave_list" class="bg-amber-700 hover:bg-amber-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold">ছুটিতে থাকা তালিকা</button>
                   <button type="button" id="copyWhatsappSheetBtn" class="bg-emerald-700 hover:bg-emerald-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold">WhatsApp শিট কপি</button>
                   <button type="button" data-print-title="নামীয় তালিকা" class="print-btn bg-slate-700 hover:bg-slate-600 text-white px-3.5 py-2 rounded-xl text-xs font-semibold">প্রিন্ট</button>
                 </div>
@@ -2961,6 +3092,12 @@
         if (target.closest('#closeLightboxBtn') || target.id === 'lightboxModal') { const modal = document.getElementById('lightboxModal'); if (modal) { modal.classList.add('hidden'); modal.classList.remove('flex'); } return; }
         const printBtn = target.closest('.print-btn');
         if (printBtn) { triggerPrintReport(printBtn.getAttribute('data-print-title') || 'রিপোর্ট'); return; }
+        if (target.closest('#copyLeaveWhatsappBtn')) {
+          const q = (state.leaveSearch || '').trim().toLowerCase();
+          const list = getLeavePersonsList(todayIso()).filter(s => !q || [s.id, s.armyNo, s.name, s.rank, s.batch, s.phone, s.leaveFrom, s.leaveTo].some(v => String(v || '').toLowerCase().includes(q)));
+          copyTextFallback(buildLeaveListWhatsappSheet(list));
+          return;
+        }
         if (target.closest('#copyWhatsappSheetBtn')) { const q = (state.soldierSearch || '').trim().toLowerCase(); const list = state.soldiers.filter(s => !q || [s.id, s.armyNo, s.name, s.rank, s.batch, s.phone].some(v => String(v || '').toLowerCase().includes(q))); copyTextFallback(buildSoldiersWhatsappSheet(list)); return; }
         const waAttBtn = target.closest('[data-whatsapp-attendance]');
         if (waAttBtn) { sendAttendanceToWhatsapp(waAttBtn.getAttribute('data-whatsapp-attendance') || state.attendanceDate); return; }
@@ -3129,6 +3266,9 @@
         if (e.target.id === 'soldierSearchInput') {
           state.soldierSearch = e.target.value; render();
           const el = document.getElementById('soldierSearchInput'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+        } else if (e.target.id === 'leaveSearchInput') {
+          state.leaveSearch = e.target.value; render();
+          const el = document.getElementById('leaveSearchInput'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
         } else if (e.target.id === 'callSearchInput') {
           state.callSearch = e.target.value; render();
           const el = document.getElementById('callSearchInput'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
@@ -3139,11 +3279,18 @@
         const form = e.target; e.preventDefault();
         if (form.id === 'selfPasswordChangeForm') {
           const fd = new FormData(form);
+          const armyNo = String(fd.get('armyNo') || '').trim();
+          const rank = String(fd.get('rank') || '').trim();
+          const name = String(fd.get('name') || '').trim();
           const currentPass = String(fd.get('currentPass') || '');
           const newPass = String(fd.get('newPass') || '').trim();
           const confirmPass = String(fd.get('confirmPass') || '').trim();
-          if (newPass.length < 4) return showToast('নতুন পাসওয়ার্ড কমপক্ষে ৪ অক্ষরের হতে হবে।', 'error');
-          if (newPass !== confirmPass) return showToast('নতুন পাসওয়ার্ড দুটি মেলেনি।', 'error');
+
+          if (!armyNo || !rank || !name) return showToast('সেনা নং, পদবি ও নাম পূরণ করুন।', 'error');
+          if (newPass || confirmPass) {
+            if (newPass.length < 4) return showToast('নতুন পাসওয়ার্ড কমপক্ষে ৪ অক্ষরের হতে হবে।', 'error');
+            if (newPass !== confirmPass) return showToast('নতুন পাসওয়ার্ড দুটি মেলেনি।', 'error');
+          }
 
           const sess = state.session;
           if (!sess) return showToast('আগে লগইন করুন।', 'error');
@@ -3152,14 +3299,24 @@
             const existingPw = state.settings.passwords[sess.role] || '';
             if (currentPass !== existingPw) return showToast('বর্তমান পাসওয়ার্ড সঠিক নয়।', 'error');
             mutateAndSync(() => {
-              state.settings.passwords[sess.role] = newPass;
-            }, 'আপনার পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে', ['settings']);
+              if (newPass) state.settings.passwords[sess.role] = newPass;
+              state.settings.commandProfiles = Object.assign({}, state.settings.commandProfiles, {
+                [sess.role]: { armyNo, rank, name }
+              });
+              state.session = Object.assign({}, state.session, { name: `${rank} ${name}` });
+              writeSessionStorage(state.session);
+            }, 'আপনার প্রোফাইল ও পাসওয়ার্ড আপডেট হয়েছে', ['settings']);
           } else {
             const soldier = state.soldiers.find(s => s.id === sess.id || s.armyNo === sess.id);
             if (!soldier || soldier.pin !== currentPass) return showToast('বর্তমান পিন সঠিক নয়।', 'error');
             mutateAndSync(() => {
-              soldier.pin = newPass;
-            }, 'আপনার পিন সফলভাবে পরিবর্তন হয়েছে', ['soldiers']);
+              soldier.armyNo = armyNo;
+              soldier.rank = rank;
+              soldier.name = name;
+              if (newPass) soldier.pin = newPass;
+              state.session = Object.assign({}, state.session, { name: `${rank} ${name}` });
+              writeSessionStorage(state.session);
+            }, 'আপনার সেনা নং, পদবি, নাম ও পিন আপডেট হয়েছে', ['soldiers']);
           }
           form.reset();
           return;
@@ -3172,7 +3329,9 @@
             state.session = { id: soldier.id, name: `${soldier.rank} ${soldier.name}`, role: soldier.role || 'আরপি' };
           } else {
             if (state.settings.passwords[role] !== pass) return showToast('পাসওয়ার্ড সঠিক নয়', 'error');
-            state.session = { id: role, name: role, role };
+            const prof = state.settings?.commandProfiles?.[role];
+            const displayName = prof?.name ? `${prof.rank ? prof.rank + ' ' : ''}${prof.name}` : role;
+            state.session = { id: role, name: displayName, role };
           }
           state.activeTab = 'home'; writeSessionStorage(state.session); writeActiveTabStorage('home'); saveLocalState(false);
           if (currentFcmToken) saveFcmTokenToDatabase(currentFcmToken, state.session);
@@ -3331,9 +3490,9 @@
       setInterval(() => {
         const changed = syncScheduleStatusesInState();
         if (changed && !isUserTypingOrFocused() && !isModalOrLoginActive()) render();
-      }, 30000);
-      setInterval(() => pullFromCloud(false), CLOUD_SYNC_INTERVAL_MS);
-      setInterval(() => pollCalls(), CALL_POLL_INTERVAL_MS);
+        pullFromCloud(false);
+      }, CLOUD_SYNC_INTERVAL_MS);
+      setInterval(() => { pollCalls(); }, CALL_POLL_INTERVAL_MS);
     })();
   </script>
 </body>
